@@ -1,0 +1,45 @@
+app:
+  id: "7720678326775365651"
+  name: "Cookspace"
+  slogan: "实景厨房空间烹饪助手，抬腕计时与左右拇指免接触切步"
+  description: |-
+    【PICO Space Program 参赛作品】Cookspace 是一款专为 PICO 混合现实设备打造的空间厨房烹饪助手，解决下厨时双手沾水沾油、频繁低头看手机与多步骤计时易忘的痛点。
+
+    ### 核心功能
+    - **空间菜谱库与双侧扩展翼**：磨砂空间玻璃主面板配合左右 14° 展开的「备料清单」与「多路计时器」副翼，备菜进度与定时状态一目了然，支持视频菜谱链接检索导入与 AI 菜谱定制。
+    - **单菜沉浸跟做与灶具火候适配**：内置精选视频教程与分段步骤指引，可根据燃气灶、电磁炉及不同锅具档案动态参考烹饪时长。
+    - **MR 实景厨房舞台**：一键切换全空间实景透视（VST）模式，隐藏主窗口，将高对比度步骤面板与实操视频悬浮在真实灶台视野旁，不遮挡切菜与翻炒视线。
+    - **免接触裸手手势与抬腕计时**：针对厨房湿手油手场景深度优化——竖起右手大拇指切换下一步，竖起左手大拇指返回上一步；抬起手臂看向手腕即可唤出腕表计时器面板并快捷加减时长，全程无需触碰手柄或屏幕。
+  tags:
+    - "vibelab_server_vibe_app_tag_social_lifestyle"
+  category: "application"
+  icon: "assets/icon.jpg"
+  landscape: "assets/landscape.png"
+  detail_images:
+    - "assets/detail-1.png"
+    - "assets/detail-2.png"
+    - "assets/detail-3.png"
+    - "assets/detail-4.png"
+    - "assets/detail-5.png"
+  videos:
+    - file: "assets/demo.mp4"
+      cover: "assets/demo-cover.png"
+
+version:
+  name: "v1.0"
+  notes: |-
+    Cookspace v1.0 首发版本：
+    1. 上线空间磨砂玻璃菜谱库、14° 双侧备料与计时副翼，以及首次启动交互式新手引导；
+    2. 支持单菜分步视频跟做、灶具锅具档案配置与 AI 菜谱定制；
+    3. 支持全空间 MR 实景烹饪舞台，提供左手大拇指上一步、右手大拇指下一步及抬腕唤出计时器等免接触手势交互。
+
+build:
+  repo_url: "https://github.com/hanxiaoyu-cmd/Cookspace"
+  repo_visibility: "public"
+  tech_stack: "android_spatial"
+  ai_tool: "Antigravity"
+  ai_model: "Gemini"
+  features:
+    - "hand_tracking"
+    - "mixed_reality"
+  teammates: []
