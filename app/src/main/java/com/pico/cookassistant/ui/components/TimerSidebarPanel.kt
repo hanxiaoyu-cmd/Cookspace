@@ -1,49 +1,40 @@
 package com.pico.cookassistant.ui.components
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pico.cookassistant.domain.TimeFormat
-import com.pico.cookassistant.domain.model.Recipe
 import com.pico.cookassistant.domain.timer.KitchenTimerItem
 import com.pico.cookassistant.domain.timer.TimerRiskStatus
 import com.pico.cookassistant.ui.CookingStateHolder
-import com.pico.cookassistant.ui.MainNavTab
-import com.pico.cookassistant.ui.SideWingMode
 import com.pico.cookassistant.ui.theme.DishThemeExtractor
 import com.pico.cookassistant.ui.theme.EnableWideGamutWindow
 import com.pico.cookassistant.ui.theme.GlassSurfaceTone
 import com.pico.cookassistant.ui.theme.KitchenColors
 import com.pico.cookassistant.ui.theme.KitchenIcons
+import com.pico.cookassistant.ui.theme.KitchenRadii
 import com.pico.cookassistant.ui.theme.liquidGlassSurface
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonChip
@@ -52,9 +43,6 @@ import com.pico.spatial.ui.design.Icon
 import com.pico.spatial.ui.design.IconButton
 import com.pico.spatial.ui.design.IconButtonDefaults
 import com.pico.spatial.ui.design.PicoTheme
-import com.pico.spatial.ui.design.SegmentControl
-import com.pico.spatial.ui.design.SegmentControlDefaults
-import com.pico.spatial.ui.design.SegmentItem
 import com.pico.spatial.ui.design.Slider
 import com.pico.spatial.ui.design.SymbolicCircularProgressIndicator
 import com.pico.spatial.ui.design.Text
@@ -63,36 +51,33 @@ import com.pico.spatial.ui.design.TimepickerConfig
 import com.pico.spatial.ui.design.TimepickerElement
 import com.pico.spatial.ui.design.TitleAlignment
 import com.pico.spatial.ui.design.TitleBar
+import com.pico.spatial.ui.design.ToggleIconButton
+import com.pico.spatial.ui.design.ToggleIconButtonDefaults
 import com.pico.spatial.ui.design.ToggleableChip
-import com.pico.spatial.ui.design.containerCornerRadius
-import com.pico.spatial.ui.design.itemContentPadding
-import com.pico.spatial.ui.design.textStyle
 import com.pico.spatial.ui.design.windows.Sheet
 import kotlin.math.roundToInt
 
 /**
- * Interactive hand-gesture custom timer composer:
- * Lets the user freely slide, step (-1m / -10s / +10s / +1m), or pick quick presets for any cooking duration.
+ * Interactive hand-gesture custom timer composer with culinary presets & pot zone tags.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InteractiveTimerComposer(
     selectedSeconds: Int,
     onSecondsChange: (Int) -> Unit,
-    onStartTimer: (seconds: Int, zoneLabel: String) -> Unit,
+    onStartTimer: (seconds: Int, label: String, zoneLabel: String) -> Unit,
     compact: Boolean = false,
-    accentColor: Color = KitchenColors.ChampagneAccent,
+    accentColor: Color = KitchenColors.adaptiveChampagne(),
 ) {
-    val zones = listOf("灶台自定", "左灶", "右锅", "蒸锅")
-    var selectedZoneIdx by remember { mutableIntStateOf(0) }
+    val taskPresets = listOf("通用计时", "腌制", "焯水", "焖炖", "蒸制", "收汁")
+    var selectedTaskIdx by remember { mutableIntStateOf(0) }
     val clampedSec = selectedSeconds.coerceIn(10, 3600)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .liquidGlassSurface(
-                elevationZ = 10f,
-                cornerRadius = 22.dp,
+                cornerRadius = KitchenRadii.Card,
                 tone = GlassSurfaceTone.ELEVATED,
                 customAccent = accentColor,
             )
@@ -109,13 +94,13 @@ fun InteractiveTimerComposer(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    painter = KitchenIcons.AlarmClock,
+                    painter = KitchenIcons.TimerClock,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                     tint = accentColor,
                 )
                 Text(
-                    text = "计时器",
+                    text = "新建计时",
                     style = PicoTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -183,14 +168,14 @@ fun InteractiveTimerComposer(
 
         if (!compact) {
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                zones.forEachIndexed { idx, zone ->
+                taskPresets.forEachIndexed { idx, tag ->
                     ToggleableChip(
-                        label = { Text(zone) },
-                        isToggleOn = selectedZoneIdx == idx,
-                        onClick = { selectedZoneIdx = idx },
+                        label = { Text(tag) },
+                        isToggleOn = selectedTaskIdx == idx,
+                        onClick = { selectedTaskIdx = idx },
                     )
                 }
             }
@@ -198,7 +183,11 @@ fun InteractiveTimerComposer(
 
         Button(
             modifier = Modifier.fillMaxWidth(),
-            onClick = { onStartTimer(clampedSec, zones[selectedZoneIdx]) },
+            onClick = {
+                val chosenTask = taskPresets[selectedTaskIdx]
+                val timerLabel = if (chosenTask == "通用计时") "计时器" else chosenTask
+                onStartTimer(clampedSec, timerLabel, chosenTask)
+            },
             size = ButtonDefaults.Regular,
             colors = ButtonDefaults.buttonColors(
                 containerColor = KitchenColors.PearlPrimary,
@@ -333,7 +322,7 @@ fun CustomTimerPickerSheet(
 
 /**
  * Right-wing 14° Y-axis inward-tilted Subwindow:
- * Dual-purpose floating glass companion holding the user's Quick Today-Menu Checklist AND Interactive Timer!
+ * Clean, single-purpose interactive kitchen timer tool sidebar.
  */
 @Composable
 fun KitchenSideWingCabin(
@@ -349,7 +338,7 @@ fun KitchenSideWingCabin(
             titleAlignment = TitleAlignment.Center,
             title = {
                 Text(
-                    text = if (state.sideWingMode == SideWingMode.MENU) "今日菜单清单" else "自定义计时器",
+                    text = "计时器",
                     fontWeight = FontWeight.Bold,
                 )
             },
@@ -364,8 +353,27 @@ fun KitchenSideWingCabin(
                 ) {
                     Icon(
                         painter = KitchenIcons.CloseCross,
-                        contentDescription = "收起侧翼",
+                        contentDescription = "收起计时器",
                         modifier = Modifier.size(18.dp),
+                    )
+                }
+            },
+            trailingActions = {
+                ToggleIconButton(
+                    checked = state.isSoundAlertEnabled,
+                    onCheckedChange = { state.toggleSoundEnabled(it) },
+                    size = ToggleIconButtonDefaults.Small,
+                    colors = ToggleIconButtonDefaults.toggleIconButtonColors(
+                        uncheckedContainerColor = Color.Transparent,
+                        uncheckedContentColor = PicoTheme.colorScheme.labelSecondary,
+                        checkedContainerColor = KitchenColors.GlassControlFill,
+                        checkedContentColor = PicoTheme.colorScheme.labelPrimary,
+                    ),
+                ) {
+                    Icon(
+                        painter = KitchenIcons.SoundWave,
+                        contentDescription = if (state.isSoundAlertEnabled) "提示音已开启" else "提示音已静音",
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             },
@@ -379,274 +387,26 @@ fun KitchenSideWingCabin(
                 .padding(start = 18.dp, end = 18.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Mode switch: Today's Quick Menu Checklist vs Interactive Timer
-            val segSize = SegmentControlDefaults.Small
-            SegmentControl(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(segSize.height),
-                cornerRadius = segSize.containerCornerRadius(),
-            ) {
-                val menuCount = state.selectedRecipes.size
-                val timerCount = state.activeTimerCountBadge
-                SegmentItem(
-                    selected = state.sideWingMode == SideWingMode.MENU,
-                    onClick = { state.sideWingMode = SideWingMode.MENU },
-                    title = { Text(if (menuCount > 0) "今日菜单 ($menuCount)" else "今日菜单") },
-                    contentPadding = segSize.itemContentPadding(),
-                    textStyle = segSize.textStyle(),
-                )
-                SegmentItem(
-                    selected = state.sideWingMode == SideWingMode.TIMER,
-                    onClick = { state.sideWingMode = SideWingMode.TIMER },
-                    title = { Text(if (timerCount > 0) "计时器 ($timerCount)" else "计时器") },
-                    contentPadding = segSize.itemContentPadding(),
-                    textStyle = segSize.textStyle(),
-                )
-            }
+            InteractiveTimerComposer(
+                selectedSeconds = state.customTimerDraftSeconds,
+                onSecondsChange = { state.customTimerDraftSeconds = it },
+                onStartTimer = { sec, label, zone ->
+                    state.startNamedTimer(label, sec, potZoneLabel = zone)
+                },
+                compact = true,
+                accentColor = dishPalette.adaptiveTextColor(),
+            )
 
-            if (state.sideWingMode == SideWingMode.MENU) {
-                SideWingMenuList(state = state)
-            } else {
-                InteractiveTimerComposer(
-                    selectedSeconds = state.customTimerDraftSeconds,
-                    onSecondsChange = { state.customTimerDraftSeconds = it },
-                    onStartTimer = { sec, zone ->
-                        state.startNamedTimer("灶台计时", sec, potZoneLabel = zone)
-                    },
-                    compact = true,
-                    accentColor = dishPalette.adaptiveTextColor(),
+            if (state.activeTimers.isNotEmpty()) {
+                Text(
+                    text = "进行中（${state.activeTimers.size}）",
+                    style = PicoTheme.typography.labelLarge,
+                    color = PicoTheme.colorScheme.labelSecondary,
                 )
-
-                if (state.activeTimers.isNotEmpty()) {
-                    Text(
-                        text = "进行中（${state.activeTimers.size}）",
-                        style = PicoTheme.typography.labelLarge,
-                        color = PicoTheme.colorScheme.labelSecondary,
-                    )
-                    state.activeTimers.forEach { timer ->
-                        SpatialTimerDialCard(timer = timer, state = state)
-                    }
+                state.activeTimers.forEach { timer ->
+                    SpatialTimerDialCard(timer = timer, state = state)
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SideWingMenuList(state: CookingStateHolder) {
-    val selected = state.selectedRecipes
-
-    if (selected.isEmpty()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .liquidGlassSurface(
-                    elevationZ = 6f,
-                    cornerRadius = 22.dp,
-                    tone = GlassSurfaceTone.STANDARD,
-                )
-                .padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text("今日清单暂无菜品", style = PicoTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Text(
-                text = "在左侧菜谱画廊轻捏勾选或搜索导入想做的菜，它们会悬浮在此处方便随时切换与移除。",
-                style = PicoTheme.typography.bodySmall,
-                color = PicoTheme.colorScheme.labelSecondary,
-            )
-            Button(
-                onClick = { state.selectedTabIndex = MainNavTab.RECIPES.ordinal },
-                size = ButtonDefaults.Small,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = KitchenColors.PearlPrimary,
-                    contentColor = KitchenColors.InkDark,
-                ),
-            ) {
-                Text("去菜谱库挑菜", fontWeight = FontWeight.SemiBold)
-            }
-        }
-        return
-    }
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = "轻捏快速切换跟做",
-            style = PicoTheme.typography.bodyTiny,
-            color = PicoTheme.colorScheme.labelTertiary,
-        )
-        Button(
-            onClick = { state.clearSelectedMenu() },
-            size = ButtonDefaults.Small,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = Color.Transparent,
-                contentColor = PicoTheme.colorScheme.labelSecondary,
-            ),
-        ) {
-            Text("清空清单")
-        }
-    }
-
-    selected.forEach { dish ->
-        SideWingDishRow(
-            recipe = dish,
-            isActive = dish.id == state.activeGuideRecipe?.id,
-            stepIndex = state.stepIndexByRecipe[dish.id] ?: 0,
-            onSelectToCook = {
-                state.switchActiveGuideRecipe(dish.id)
-                state.selectedTabIndex = MainNavTab.GUIDE.ordinal
-            },
-            onRemove = { state.removeRecipeFromMenu(dish.id) },
-        )
-    }
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Button(
-            modifier = Modifier.weight(1f),
-            onClick = { state.selectedTabIndex = MainNavTab.PREP.ordinal },
-            size = ButtonDefaults.Small,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = KitchenColors.GlassControlFill,
-                contentColor = PicoTheme.colorScheme.labelPrimary,
-            ),
-            leadingIcon = {
-                Icon(
-                    painter = KitchenIcons.IngredientBowl,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                )
-            },
-        ) {
-            Text("备料")
-        }
-        Button(
-            modifier = Modifier.weight(1f),
-            onClick = { state.selectedTabIndex = MainNavTab.RECIPES.ordinal },
-            size = ButtonDefaults.Small,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = KitchenColors.GlassControlSubtle,
-                contentColor = PicoTheme.colorScheme.labelPrimary,
-            ),
-            leadingIcon = {
-                Icon(
-                    painter = KitchenIcons.PlusMark,
-                    contentDescription = null,
-                    modifier = Modifier.size(13.dp),
-                )
-            },
-        ) {
-            Text("添菜")
-        }
-    }
-}
-
-@Composable
-private fun SideWingDishRow(
-    recipe: Recipe,
-    isActive: Boolean,
-    stepIndex: Int,
-    onSelectToCook: () -> Unit,
-    onRemove: () -> Unit,
-) {
-    val palette = DishThemeExtractor.paletteFor(recipe)
-    val clampedStep = stepIndex.coerceIn(0, (recipe.steps.size - 1).coerceAtLeast(0))
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .liquidGlassSurface(
-                elevationZ = if (isActive) 13f else 5f,
-                cornerRadius = 18.dp,
-                tone = if (isActive) GlassSurfaceTone.ELEVATED else GlassSurfaceTone.STANDARD,
-                interactiveHover = true,
-                customAccent = if (isActive) palette.accent else null,
-            )
-            .clickable(onClick = onSelectToCook)
-            .padding(10.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (recipe.coverUrlOrPath.isNotBlank()) {
-            NetworkOrLocalImage(
-                urlOrPath = recipe.coverUrlOrPath,
-                contentDescription = recipe.title,
-                modifier = Modifier
-                    .size(50.dp)
-                    .clip(RoundedCornerShape(12.dp)),
-                contentScale = ContentScale.Crop,
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(50.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(palette.pillBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(12.dp)
-                        .clip(CircleShape)
-                        .background(palette.accent),
-                )
-            }
-        }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(palette.accent),
-                )
-                Text(
-                    text = recipe.title,
-                    style = PicoTheme.typography.titleSmall,
-                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Text(
-                text = if (isActive) {
-                    "跟做中 · 第 ${clampedStep + 1}/${recipe.steps.size} 步"
-                } else {
-                    "待切入 · 共 ${recipe.steps.size} 步"
-                },
-                style = PicoTheme.typography.bodyTiny,
-                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (isActive) palette.adaptiveTextColor() else PicoTheme.colorScheme.labelSecondary,
-            )
-        }
-
-        IconButton(
-            onClick = onRemove,
-            size = IconButtonDefaults.Small,
-            colors = IconButtonDefaults.iconButtonColors(
-                containerColor = Color.Transparent,
-                contentColor = PicoTheme.colorScheme.labelTertiary,
-            ),
-        ) {
-            Icon(
-                painter = KitchenIcons.CloseCross,
-                contentDescription = "从今日菜单移除",
-                modifier = Modifier.size(15.dp),
-            )
         }
     }
 }
@@ -657,21 +417,21 @@ fun SpatialTimerDialCard(
     state: CookingStateHolder,
 ) {
     val (tone, accent, statusLabel) = when {
-        timer.isRinging -> Triple(GlassSurfaceTone.ACCENT_ROSE, KitchenColors.RoseAlert, "到点响铃")
-        timer.status == TimerRiskStatus.OVERTIME -> Triple(GlassSurfaceTone.ACCENT_ROSE, KitchenColors.RoseAlert, "已超时")
-        timer.isWarningSoon -> Triple(GlassSurfaceTone.ACCENT_WARM, KitchenColors.HoneyAmber, "即将完成")
+        timer.isRinging -> Triple(GlassSurfaceTone.ACCENT_ROSE, KitchenColors.adaptiveRose(), "到点响铃")
+        timer.status == TimerRiskStatus.OVERTIME -> Triple(GlassSurfaceTone.ACCENT_ROSE, KitchenColors.adaptiveRose(), "已超时")
+        timer.isWarningSoon -> Triple(GlassSurfaceTone.ACCENT_WARM, KitchenColors.adaptiveAmber(), "即将完成")
         timer.status == TimerRiskStatus.PAUSED -> Triple(GlassSurfaceTone.RECESSED, PicoTheme.colorScheme.labelSecondary, "已暂停")
-        else -> Triple(GlassSurfaceTone.ACCENT_SAGE, KitchenColors.SageCrystal, timer.potZoneLabel)
+        else -> Triple(GlassSurfaceTone.ACCENT_SAGE, KitchenColors.adaptiveSage(), timer.potZoneLabel)
     }
 
-    val zLayer = if (timer.isRinging) 22f else 10f
+    val zLayer = if (timer.isRinging) 14f else 0f
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .liquidGlassSurface(
                 elevationZ = zLayer,
-                cornerRadius = 22.dp,
+                cornerRadius = KitchenRadii.Card,
                 tone = tone,
             )
             .padding(16.dp),
@@ -694,6 +454,7 @@ fun SpatialTimerDialCard(
                     style = PicoTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Row(
@@ -713,7 +474,7 @@ fun SpatialTimerDialCard(
                     text = TimeFormat.formatClock(timer.remainingSeconds),
                     style = PicoTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
-                    color = if (timer.isRinging) KitchenColors.RoseAlert else PicoTheme.colorScheme.labelPrimary,
+                    color = if (timer.isRinging) accent else PicoTheme.colorScheme.labelPrimary,
                 )
             }
         }
@@ -732,7 +493,7 @@ fun SpatialTimerDialCard(
                         contentColor = KitchenColors.InkDark,
                     ),
                 ) {
-                    Text("我知道了", fontWeight = FontWeight.SemiBold)
+                    Text("停响", fontWeight = FontWeight.SemiBold)
                 }
             } else {
                 Button(
@@ -781,9 +542,9 @@ fun SpatialTimerDialCard(
                 ),
             ) {
                 Icon(
-                    painter = KitchenIcons.CloseCross,
-                    contentDescription = "移除计时",
-                    modifier = Modifier.size(16.dp),
+                    painter = KitchenIcons.TrashBin,
+                    contentDescription = "删除计时器",
+                    modifier = Modifier.size(15.dp),
                 )
             }
         }

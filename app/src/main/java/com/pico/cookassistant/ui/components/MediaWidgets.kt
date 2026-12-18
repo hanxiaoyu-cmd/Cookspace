@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.pico.cookassistant.data.remote.BilibiliGuideClient
 import com.pico.cookassistant.data.remote.HttpJsonHelper
+import com.pico.cookassistant.data.remote.LlmRecipeClient
 import com.pico.cookassistant.domain.TimeFormat
 import com.pico.cookassistant.domain.model.BilibiliStreamInfo
 import com.pico.cookassistant.domain.model.CookingStep
@@ -62,6 +63,7 @@ import com.pico.cookassistant.ui.theme.DishThemeExtractor
 import com.pico.cookassistant.ui.theme.GlassSurfaceTone
 import com.pico.cookassistant.ui.theme.KitchenColors
 import com.pico.cookassistant.ui.theme.KitchenIcons
+import com.pico.cookassistant.ui.theme.KitchenRadii
 import com.pico.cookassistant.ui.theme.liquidGlassSurface
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonDefaults
@@ -115,51 +117,81 @@ fun NetworkOrLocalImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
     extractDishTheme: Boolean = true,
+    offlineFallbackAssetPath: String? = null,
     fallback: @Composable () -> Unit = {},
 ) {
-    if (urlOrPath.isBlank()) {
+    if (urlOrPath.isBlank() && offlineFallbackAssetPath.isNullOrBlank()) {
         fallback()
         return
     }
     val context = LocalContext.current
-    var bitmap by remember(urlOrPath) {
-        mutableStateOf(SpatialImageBitmapCache.get(urlOrPath))
+    var bitmap by remember(urlOrPath, offlineFallbackAssetPath) {
+        mutableStateOf(
+            SpatialImageBitmapCache.get(urlOrPath)
+                ?: offlineFallbackAssetPath?.let { SpatialImageBitmapCache.get(it) },
+        )
     }
 
-    LaunchedEffect(urlOrPath) {
+    LaunchedEffect(urlOrPath, offlineFallbackAssetPath) {
         if (bitmap != null) return@LaunchedEffect
         val loaded = withContext(Dispatchers.IO) {
-            runCatching {
-                val bytes = when {
-                    urlOrPath.startsWith("asset://") -> {
-                        val assetPath = urlOrPath.removePrefix("asset://")
-                        context.assets.open(assetPath).use { it.readBytes() }
-                    }
+            fun loadAsset(path: String): ImageBitmap? = runCatching {
+                val assetPath = path.removePrefix("asset://")
+                val bytes = context.assets.open(assetPath).use { it.readBytes() }
+                if (bytes.isNotEmpty()) {
+                    SpatialImageBitmapCache.decodeDownsampled(
+                        bytes = bytes,
+                        paletteCacheKey = if (extractDishTheme) path else null,
+                    )
+                } else {
+                    null
+                }
+            }.getOrNull()
+
+            val primary = runCatching {
+                when {
+                    urlOrPath.isBlank() -> null
+                    urlOrPath.startsWith("asset://") -> loadAsset(urlOrPath)
                     urlOrPath.startsWith("http") -> {
                         val headers = if (urlOrPath.contains("hdslb.com") || urlOrPath.contains("bilibili.com")) {
                             BilibiliGuideClient.mediaHeaders()
                         } else {
                             emptyMap()
                         }
-                        HttpJsonHelper.getBytes(urlOrPath, headers = headers)
+                        val bytes = HttpJsonHelper.getBytes(urlOrPath, headers = headers)
+                        if (bytes.isNotEmpty()) {
+                            SpatialImageBitmapCache.decodeDownsampled(
+                                bytes = bytes,
+                                paletteCacheKey = if (extractDishTheme) urlOrPath else null,
+                            )
+                        } else {
+                            null
+                        }
                     }
                     else -> {
                         val f = File(urlOrPath)
-                        if (f.exists()) f.readBytes() else ByteArray(0)
+                        if (f.exists()) {
+                            val bytes = f.readBytes()
+                            if (bytes.isNotEmpty()) {
+                                SpatialImageBitmapCache.decodeDownsampled(
+                                    bytes = bytes,
+                                    paletteCacheKey = if (extractDishTheme) urlOrPath else null,
+                                )
+                            } else {
+                                null
+                            }
+                        } else {
+                            null
+                        }
                     }
                 }
-                if (bytes.isNotEmpty()) {
-                    SpatialImageBitmapCache.decodeDownsampled(
-                        bytes = bytes,
-                        paletteCacheKey = if (extractDishTheme) urlOrPath else null,
-                    )
-                } else {
-                    null
-                }
             }.getOrNull()
+
+            primary ?: offlineFallbackAssetPath?.let { loadAsset(it) }
         }
         if (loaded != null) {
-            SpatialImageBitmapCache.put(urlOrPath, loaded)
+            val key = if (urlOrPath.isNotBlank()) urlOrPath else offlineFallbackAssetPath!!
+            SpatialImageBitmapCache.put(key, loaded)
             bitmap = loaded
         }
     }
@@ -218,6 +250,7 @@ fun BilibiliVideoPlayer(
     videoHeight: Dp = 276.dp,
     compactControls: Boolean = false,
     isPlaybackActive: Boolean = true,
+    inMrDarkSurface: Boolean = false,
 ) {
     var streamInfo by remember(recipe.id) { mutableStateOf<BilibiliStreamInfo?>(null) }
     var streamError by remember(recipe.id) { mutableStateOf<String?>(null) }
@@ -228,11 +261,16 @@ fun BilibiliVideoPlayer(
     var mediaPlayerRef by remember(recipe.id) { mutableStateOf<MediaPlayer?>(null) }
     var isPrepared by remember(recipe.id) { mutableStateOf(false) }
     var isPlaying by remember(recipe.id) { mutableStateOf(false) }
+    var isPortraitVideo by remember(recipe.id) { mutableStateOf(false) }
     var currentPosSec by remember(recipe.id) { mutableIntStateOf(0) }
     var totalDurSec by remember(recipe.id) { mutableIntStateOf(recipe.totalDurationSeconds.coerceAtLeast(60)) }
 
     val latestPlaybackActive by rememberUpdatedState(isPlaybackActive)
     val dishPalette = DishThemeExtractor.paletteFor(recipe)
+    val primaryText = if (inMrDarkSurface) KitchenColors.MrTextPrimary else PicoTheme.colorScheme.labelPrimary
+    val secondaryText = if (inMrDarkSurface) KitchenColors.MrTextSecondary else PicoTheme.colorScheme.labelSecondary
+    val accentText = if (inMrDarkSurface) dishPalette.accent else dishPalette.adaptiveTextColor()
+    val offlineFallback = remember(recipe.title) { LlmRecipeClient.fallbackBundledDishCover(recipe.title) }
 
     val stepStartSec = currentStep.videoTimestampSeconds ?: 0
     val stepEndSec = currentStep.videoEndTimestampSeconds
@@ -367,21 +405,29 @@ fun BilibiliVideoPlayer(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .liquidGlassSurface(
-                elevationZ = 10f,
-                cornerRadius = 24.dp,
-                tone = GlassSurfaceTone.STANDARD,
-                customAccent = dishPalette.accent,
-            )
-            .padding(14.dp),
+            .then(
+                if (inMrDarkSurface) {
+                    Modifier
+                } else {
+                    Modifier
+                        .liquidGlassSurface(
+                            cornerRadius = KitchenRadii.Card,
+                            tone = GlassSurfaceTone.STANDARD,
+                            customAccent = dishPalette.accent,
+                        )
+                        .padding(14.dp)
+                },
+            ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        val boxAspect = if (isPortraitVideo) 4f / 3f else 16f / 9f
+        val maxBoxHeight = if (isPortraitVideo) videoHeight + 36.dp else videoHeight
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .heightIn(max = videoHeight)
-                .clip(RoundedCornerShape(16.dp))
+                .aspectRatio(boxAspect)
+                .heightIn(max = maxBoxHeight)
+                .clip(RoundedCornerShape(KitchenRadii.Inner))
                 .background(Color(0xD9070B12)),
             contentAlignment = Alignment.Center,
         ) {
@@ -391,6 +437,7 @@ fun BilibiliVideoPlayer(
                     contentDescription = recipe.title,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Fit,
+                    offlineFallbackAssetPath = offlineFallback,
                 )
             }
 
@@ -433,6 +480,7 @@ fun BilibiliVideoPlayer(
                                             if (vw > 0 && vh > 0) {
                                                 curVideoW = vw
                                                 curVideoH = vh
+                                                isPortraitVideo = vh > vw
                                                 applyFitCenterTransform(tv, curViewW, curViewH, vw, vh)
                                             }
                                         }
@@ -442,6 +490,7 @@ fun BilibiliVideoPlayer(
                                             if (mp.videoWidth > 0 && mp.videoHeight > 0) {
                                                 curVideoW = mp.videoWidth
                                                 curVideoH = mp.videoHeight
+                                                isPortraitVideo = curVideoH > curVideoW
                                                 applyFitCenterTransform(tv, curViewW, curViewH, curVideoW, curVideoH)
                                             }
                                             val savedResumeSec = state.savedVideoPlaybackPosition(recipe.id)
@@ -552,13 +601,13 @@ fun BilibiliVideoPlayer(
                 Text(
                     text = TimeFormat.formatClock(currentPosSec),
                     style = PicoTheme.typography.bodyTiny,
-                    color = dishPalette.adaptiveTextColor(),
+                    color = accentText,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                     text = TimeFormat.formatClock(totalDurSec),
                     style = PicoTheme.typography.bodyTiny,
-                    color = PicoTheme.colorScheme.labelSecondary,
+                    color = secondaryText,
                 )
             }
             Slider(
@@ -617,7 +666,7 @@ fun BilibiliVideoPlayer(
                 size = ButtonDefaults.Small,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = KitchenColors.GlassControlFill,
-                    contentColor = PicoTheme.colorScheme.labelPrimary,
+                    contentColor = primaryText,
                 ),
                 leadingIcon = {
                     Icon(
@@ -643,7 +692,7 @@ fun BilibiliVideoPlayer(
                 size = ButtonDefaults.Small,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (isSlowMo) dishPalette.pillBg else KitchenColors.GlassControlSubtle,
-                    contentColor = if (isSlowMo) dishPalette.adaptiveTextColor() else PicoTheme.colorScheme.labelPrimary,
+                    contentColor = if (isSlowMo) accentText else primaryText,
                 ),
                 leadingIcon = {
                     Icon(
@@ -662,7 +711,7 @@ fun BilibiliVideoPlayer(
                     size = ButtonDefaults.Small,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = KitchenColors.GlassControlSubtle,
-                        contentColor = PicoTheme.colorScheme.labelPrimary,
+                        contentColor = primaryText,
                     ),
                 ) { Text("-10s") }
 
@@ -671,7 +720,7 @@ fun BilibiliVideoPlayer(
                     size = ButtonDefaults.Small,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = KitchenColors.GlassControlSubtle,
-                        contentColor = PicoTheme.colorScheme.labelPrimary,
+                        contentColor = primaryText,
                     ),
                 ) { Text("+10s") }
             }
@@ -695,8 +744,11 @@ fun StepVisualCard(
     videoHeight: Dp = 276.dp,
     compactControls: Boolean = false,
     isPlaybackActive: Boolean = true,
+    inMrDarkSurface: Boolean = false,
 ) {
     val dishPalette = DishThemeExtractor.paletteFor(recipe)
+    val offlineFallback = remember(recipe.title) { LlmRecipeClient.fallbackBundledDishCover(recipe.title) }
+    val showCoverAtFinalStep = step.index >= recipe.steps.lastIndex && recipe.coverUrlOrPath.isNotBlank()
     when {
         !recipe.bvid.isNullOrBlank() -> {
             BilibiliVideoPlayer(
@@ -706,21 +758,27 @@ fun StepVisualCard(
                 videoHeight = videoHeight,
                 compactControls = compactControls,
                 isPlaybackActive = isPlaybackActive,
+                inMrDarkSurface = inMrDarkSurface,
             )
         }
 
-        !step.imageUrlOrPath.isNullOrBlank() || recipe.coverUrlOrPath.isNotBlank() -> {
+        !step.imageUrlOrPath.isNullOrBlank() || showCoverAtFinalStep -> {
             val imgSource = step.imageUrlOrPath ?: recipe.coverUrlOrPath
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
                     .heightIn(max = videoHeight)
-                    .liquidGlassSurface(
-                        elevationZ = 10f,
-                        cornerRadius = 24.dp,
-                        tone = GlassSurfaceTone.STANDARD,
-                        customAccent = dishPalette.accent,
+                    .then(
+                        if (inMrDarkSurface) {
+                            Modifier.clip(RoundedCornerShape(KitchenRadii.Inner))
+                        } else {
+                            Modifier.liquidGlassSurface(
+                                cornerRadius = KitchenRadii.Card,
+                                tone = GlassSurfaceTone.STANDARD,
+                                customAccent = dishPalette.accent,
+                            )
+                        },
                     ),
             ) {
                 NetworkOrLocalImage(
@@ -728,7 +786,8 @@ fun StepVisualCard(
                     contentDescription = step.title,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
-                    fallback = { ActionTagVisualBanner(step, videoHeight, dishPalette.accent) },
+                    offlineFallbackAssetPath = offlineFallback,
+                    fallback = { ActionTagVisualBanner(step, videoHeight, dishPalette.accent, inMrDarkSurface) },
                 )
                 Box(
                     modifier = Modifier
@@ -736,27 +795,11 @@ fun StepVisualCard(
                         .background(
                             Brush.verticalGradient(
                                 0f to Color.Transparent,
-                                0.58f to Color.Transparent,
-                                1f to Color(0xBA090D14),
+                                0.55f to Color.Transparent,
+                                1f to Color(0xCC090D14),
                             ),
                         ),
                 )
-                if (recipe.sourceType == RecipeSourceType.AI_GENERATED) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(14.dp)
-                            .background(Color(0x7A0C121D), RoundedCornerShape(999.dp))
-                            .padding(horizontal = 12.dp, vertical = 5.dp),
-                    ) {
-                        Text(
-                            text = "AI 实时生成菜品图",
-                            style = PicoTheme.typography.bodyTiny,
-                            color = dishPalette.accent,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -781,7 +824,12 @@ fun StepVisualCard(
         }
 
         else -> {
-            ActionTagVisualBanner(step, height = videoHeight, dishAccent = dishPalette.accent)
+            ActionTagVisualBanner(
+                step = step,
+                height = videoHeight,
+                dishAccent = dishPalette.accent,
+                inMrDarkSurface = inMrDarkSurface,
+            )
         }
     }
 }
@@ -791,53 +839,42 @@ fun ActionTagVisualBanner(
     step: CookingStep,
     height: Dp,
     dishAccent: Color? = null,
+    inMrDarkSurface: Boolean = false,
 ) {
     val (tagAccent, tagAura) = KitchenColors.visualTagPalette(step.actionVisualTag)
     val accent = dishAccent ?: tagAccent
-    val softAura = dishAccent?.copy(alpha = 0.22f) ?: tagAura
+    val softAura = dishAccent?.copy(alpha = 0.14f) ?: tagAura
+    val primaryText = if (inMrDarkSurface) KitchenColors.MrTextPrimary else PicoTheme.colorScheme.labelPrimary
+    val secondaryText = if (inMrDarkSurface) KitchenColors.MrTextSecondary else PicoTheme.colorScheme.labelSecondary
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .height(height)
-            .liquidGlassSurface(
-                elevationZ = 10f,
-                cornerRadius = 26.dp,
-                tone = GlassSurfaceTone.STANDARD,
-                customAccent = accent,
+            .then(
+                if (inMrDarkSurface) {
+                    Modifier
+                        .clip(RoundedCornerShape(KitchenRadii.Inner))
+                        .background(Color(0x99101520))
+                } else {
+                    Modifier.liquidGlassSurface(
+                        cornerRadius = KitchenRadii.Card,
+                        tone = GlassSurfaceTone.STANDARD,
+                        customAccent = accent,
+                    )
+                },
             )
             .drawBehind {
-                val haloCenter = Offset(size.width * 0.78f, size.height * 0.30f)
+                val haloCenter = Offset(size.width * 0.80f, size.height * 0.28f)
                 drawRect(
                     brush = Brush.radialGradient(
                         colors = listOf(softAura, Color.Transparent),
                         center = haloCenter,
-                        radius = size.maxDimension * 0.72f,
+                        radius = size.maxDimension * 0.65f,
                     ),
-                )
-                drawCircle(
-                    color = accent.copy(alpha = 0.24f),
-                    radius = size.minDimension * 0.34f,
-                    center = haloCenter,
-                    style = Stroke(width = 1.6f),
-                )
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.16f),
-                    radius = size.minDimension * 0.21f,
-                    center = haloCenter,
-                    style = Stroke(width = 1.2f),
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(accent.copy(alpha = 0.36f), Color.Transparent),
-                        center = haloCenter,
-                        radius = size.minDimension * 0.22f,
-                    ),
-                    radius = size.minDimension * 0.22f,
-                    center = haloCenter,
                 )
             }
-            .padding(24.dp),
+            .padding(22.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
@@ -847,7 +884,7 @@ fun ActionTagVisualBanner(
         ) {
             Box(
                 modifier = Modifier
-                    .background(accent.copy(alpha = 0.18f), RoundedCornerShape(999.dp))
+                    .background(accent.copy(alpha = 0.18f), RoundedCornerShape(KitchenRadii.Pill))
                     .padding(horizontal = 12.dp, vertical = 5.dp),
             ) {
                 Text(
@@ -860,7 +897,7 @@ fun ActionTagVisualBanner(
             Text(
                 text = "建议时长 ${TimeFormat.formatHumanDuration(step.durationSeconds)}",
                 style = PicoTheme.typography.bodySmall,
-                color = PicoTheme.colorScheme.labelSecondary,
+                color = secondaryText,
             )
         }
 
@@ -869,12 +906,12 @@ fun ActionTagVisualBanner(
                 text = step.actionVisualTag.title,
                 style = PicoTheme.typography.displaySmall,
                 fontWeight = FontWeight.Bold,
-                color = PicoTheme.colorScheme.labelPrimary,
+                color = primaryText,
             )
             Text(
                 text = step.actionVisualTag.subtitle,
                 style = PicoTheme.typography.bodyMedium,
-                color = PicoTheme.colorScheme.labelSecondary,
+                color = secondaryText,
             )
         }
     }

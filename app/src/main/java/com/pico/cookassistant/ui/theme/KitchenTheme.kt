@@ -41,10 +41,17 @@ import com.pico.spatial.ui.foundation.material.backgroundMaterial
 import com.pico.spatial.ui.platform.Material
 import com.pico.spatial.ui.platform.MaterialHighlight
 
+object KitchenRadii {
+    val Window: Dp = 28.dp
+    val Panel: Dp = 26.dp
+    val Card: Dp = 20.dp
+    val Inner: Dp = 14.dp
+    val Pill: Dp = 999.dp
+}
+
 /**
- * Dynamic Dish-Adaptive 3D Liquid Glass Palette.
- * Automatically derived from the dish's real photograph (HSV center-crop chromatic extraction)
- * with instant semantic culinary hue fallback before the photo finishes decoding.
+ * Dynamic Dish-Adaptive Spatial Palette.
+ * Extracts a calm, restrained culinary hue from the dish photograph with semantic fallback.
  */
 data class DishGlassPalette(
     val accent: Color,
@@ -62,19 +69,19 @@ object DishThemeExtractor {
     // Reactive map so Compose screens animate smoothly as soon as a dish cover photo decodes!
     val extractedPalettes = mutableStateMapOf<String, DishGlassPalette>()
 
-    fun fromHue(hueDeg: Float, saturation: Float = 0.58f): DishGlassPalette {
+    fun fromHue(hueDeg: Float, saturation: Float = 0.38f): DishGlassPalette {
         val clampedH = ((hueDeg % 360f) + 360f) % 360f
-        val clampedS = saturation.coerceIn(0.42f, 0.72f)
-        val hsv = floatArrayOf(clampedH, clampedS, 0.96f)
+        val clampedS = saturation.coerceIn(0.28f, 0.46f)
+        val hsv = floatArrayOf(clampedH, clampedS, 0.90f)
         val argb = android.graphics.Color.HSVToColor(hsv)
         val r = android.graphics.Color.red(argb) / 255f
         val g = android.graphics.Color.green(argb) / 255f
         val b = android.graphics.Color.blue(argb) / 255f
         val accent = Color(r, g, b, 1f, ColorSpaces.DisplayP3)
 
-        // Rich deeper jewel-ink tone for crisp text legibility on PICO OS 6 bright translucent frosted glass
-        val textVal = if (clampedH in 38f..175f) 0.54f else 0.64f
-        val textSat = (clampedS + 0.18f).coerceIn(0.64f, 0.88f)
+        // Rich deeper jewel-ink tone for crisp text legibility on PICO OS 6 light frosted glass
+        val textVal = if (clampedH in 38f..175f) 0.50f else 0.58f
+        val textSat = (clampedS + 0.22f).coerceIn(0.56f, 0.80f)
         val textArgb = android.graphics.Color.HSVToColor(floatArrayOf(clampedH, textSat, textVal))
         val textAccent = Color(
             red = android.graphics.Color.red(textArgb) / 255f,
@@ -86,15 +93,15 @@ object DishThemeExtractor {
         return DishGlassPalette(
             accent = accent,
             textAccent = textAccent,
-            glow = Color(r, g, b, 0.22f, ColorSpaces.DisplayP3),
-            rim = Color(r, g, b, 0.62f, ColorSpaces.DisplayP3),
-            pillBg = Color(r, g, b, 0.18f, ColorSpaces.DisplayP3),
-            ambientWash = Color(r, g, b, 0.15f, ColorSpaces.DisplayP3),
+            glow = Color(r, g, b, 0.14f, ColorSpaces.DisplayP3),
+            rim = Color(r, g, b, 0.42f, ColorSpaces.DisplayP3),
+            pillBg = Color(r, g, b, 0.15f, ColorSpaces.DisplayP3),
+            ambientWash = Color(r, g, b, 0.045f, ColorSpaces.DisplayP3),
         )
     }
 
     /**
-     * Extracts the dominant appetizing culinary hue from the center 70% of a dish photograph,
+     * Extracts the dominant culinary hue from the center 70% of a dish photograph,
      * ignoring neutral dark plates/counters and specular white glares.
      */
     fun extractAndCacheFromBitmap(cacheKey: String, bitmap: Bitmap) {
@@ -124,7 +131,6 @@ object DishThemeExtractor {
                 val hue = hsv[0]
                 val sat = hsv[1]
                 val value = hsv[2]
-                // Focus on chromatic food pixels; skip dark slate plates & blown-out highlights
                 if (sat >= 0.24f && value in 0.22f..0.95f) {
                     val bin = ((hue / 10f).toInt()).coerceIn(0, 35)
                     val weight = sat * sat * value
@@ -147,14 +153,14 @@ object DishThemeExtractor {
         }
         if (bestBin >= 0 && bestWeight > 0.5f) {
             val avgHue = binHueSums[bestBin] / bestWeight
-            val avgSat = (binSatSums[bestBin] / bestWeight).coerceIn(0.45f, 0.70f)
+            val avgSat = (binSatSums[bestBin] / bestWeight).coerceIn(0.28f, 0.46f)
             extractedPalettes[cacheKey] = fromHue(avgHue, avgSat)
         }
     }
 
     /**
-     * Resolves the best available 3D glass palette for [recipe]:
-     * 1) Real extracted chromatic palette from the loaded dish photograph if available.
+     * Resolves the best available palette for [recipe]:
+     * 1) Extracted restrained chromatic palette from the dish photograph if available.
      * 2) Instant semantic culinary hue based on dish name & ingredients.
      */
     fun paletteFor(recipe: Recipe?): DishGlassPalette {
@@ -165,18 +171,18 @@ object DishThemeExtractor {
         val text = recipe.title + " " + recipe.ingredients.take(4).joinToString(" ") { it.name }
         return when {
             listOf("番茄", "西红柿", "麻辣", "水煮", "鱼香", "剁椒", "红油", "麻婆", "辣子", "宫保").any { text.contains(it) } ->
-                fromHue(11f, 0.64f) // Warm ruby coral
+                fromHue(14f, 0.42f)
             listOf("可乐", "红烧", "卤", "酱", "照烧", "糖醋", "排骨", "牛肉", "牛腩", "焖").any { text.contains(it) } ->
-                fromHue(28f, 0.60f) // Caramelized amber bronze
+                fromHue(28f, 0.40f)
             listOf("西兰花", "青菜", "菠菜", "青椒", "黄瓜", "毛豆", "蒜蓉", "葱油", "芹菜", "翠").any { text.contains(it) } ->
-                fromHue(146f, 0.54f) // Fresh emerald jade
+                fromHue(146f, 0.36f)
             listOf("清蒸", "鲈鱼", "白切", "海鲜", "清炖", "冬瓜", "豆腐", "鱼汤", "银耳").any { text.contains(it) } ->
-                fromHue(196f, 0.48f) // Serene glacial pearl-cyan
+                fromHue(196f, 0.34f)
             listOf("土豆", "鸡蛋", "滑蛋", "咖喱", "玉米", "金汤", "酸汤", "柠檬", "酸辣").any { text.contains(it) } ->
-                fromHue(44f, 0.62f) // Sunlit saffron gold
+                fromHue(42f, 0.40f)
             listOf("茄子", "紫薯", "芋头", "蓝莓", "红酒").any { text.contains(it) } ->
-                fromHue(286f, 0.48f) // Soft amethyst plum
-            else -> fromHue(30f, 0.54f)
+                fromHue(286f, 0.34f)
+            else -> fromHue(30f, 0.36f)
         }
     }
 
@@ -186,109 +192,133 @@ object DishThemeExtractor {
         glow = KitchenColors.ChampagneSoft,
         rim = KitchenColors.ChampagneBorder,
         pillBg = KitchenColors.ChampagneSoft,
-        ambientWash = Color(244 / 255f, 174 / 255f, 114 / 255f, 0.08f, ColorSpaces.DisplayP3),
+        ambientWash = Color(230 / 255f, 165 / 255f, 108 / 255f, 0.04f, ColorSpaces.DisplayP3),
     )
 }
 
 /**
- * Luminous 3D Spatial Glass palette (Display-P3) designed to harmonize with PICO OS 6
- * native frosted-glass containers (`materialbackground = 1` & `Material.Regular`).
+ * Architectural Culinary Glass palette (Display-P3) calibrated for PICO OS 6
+ * native frosted-glass windows and bright real-kitchen MR passthrough.
  */
 object KitchenColors {
     val InkDark = Color(
-        red = 18 / 255f,
-        green = 20 / 255f,
-        blue = 26 / 255f,
+        red = 20 / 255f,
+        green = 23 / 255f,
+        blue = 31 / 255f,
         alpha = 255 / 255f,
         colorSpace = ColorSpaces.DisplayP3,
     )
 
     val PearlPrimary = Color(
-        red = 248 / 255f,
-        green = 249 / 255f,
-        blue = 252 / 255f,
-        alpha = 238 / 255f,
+        red = 245 / 255f,
+        green = 246 / 255f,
+        blue = 248 / 255f,
+        alpha = 242 / 255f,
         colorSpace = ColorSpaces.DisplayP3,
     )
 
     val ChampagneAccent = Color(
-        red = 244 / 255f,
-        green = 174 / 255f,
-        blue = 114 / 255f,
+        red = 230 / 255f,
+        green = 165 / 255f,
+        blue = 108 / 255f,
         alpha = 255 / 255f,
         colorSpace = ColorSpaces.DisplayP3,
     )
-    // High-contrast readable ink variants for small labels on bright PICO frosted glass
     val ChampagneText = Color(
-        red = 184 / 255f,
-        green = 94 / 255f,
-        blue = 24 / 255f,
+        red = 154 / 255f,
+        green = 82 / 255f,
+        blue = 22 / 255f,
         alpha = 255 / 255f,
         colorSpace = ColorSpaces.DisplayP3,
     )
     val AmberText = Color(
-        red = 166 / 255f,
-        green = 98 / 255f,
-        blue = 12 / 255f,
+        red = 154 / 255f,
+        green = 95 / 255f,
+        blue = 6 / 255f,
         alpha = 255 / 255f,
         colorSpace = ColorSpaces.DisplayP3,
     )
     val IceText = Color(
         red = 22 / 255f,
-        green = 110 / 255f,
-        blue = 188 / 255f,
+        green = 104 / 255f,
+        blue = 178 / 255f,
+        alpha = 255 / 255f,
+        colorSpace = ColorSpaces.DisplayP3,
+    )
+    val RoseText = Color(
+        red = 184 / 255f,
+        green = 34 / 255f,
+        blue = 48 / 255f,
         alpha = 255 / 255f,
         colorSpace = ColorSpaces.DisplayP3,
     )
     val ChampagneSoft = Color(
-        red = 244 / 255f,
-        green = 174 / 255f,
-        blue = 114 / 255f,
-        alpha = 42 / 255f,
+        red = 230 / 255f,
+        green = 165 / 255f,
+        blue = 108 / 255f,
+        alpha = 34 / 255f,
         colorSpace = ColorSpaces.DisplayP3,
     )
     val ChampagneBorder = Color(
-        red = 250 / 255f,
-        green = 198 / 255f,
-        blue = 148 / 255f,
-        alpha = 148 / 255f,
+        red = 235 / 255f,
+        green = 182 / 255f,
+        blue = 132 / 255f,
+        alpha = 112 / 255f,
         colorSpace = ColorSpaces.DisplayP3,
     )
 
-    // Ultra-transmissive optical crystal glass layers (real VST kitchen light transmits directly through)
-    val GlassFrostTop = Color(1f, 1f, 1f, 0.11f, ColorSpaces.DisplayP3)
-    val GlassFrostMid = Color(1f, 1f, 1f, 0.035f, ColorSpaces.DisplayP3)
-    val GlassFrostBottom = Color(1f, 1f, 1f, 0.018f, ColorSpaces.DisplayP3)
+    // Clean translucent planar surface tokens (no nested hardware blur)
+    val PlanarDarkStandard = Color(1f, 1f, 1f, 0.065f, ColorSpaces.DisplayP3)
+    val PlanarDarkElevated = Color(1f, 1f, 1f, 0.115f, ColorSpaces.DisplayP3)
+    val PlanarDarkRecessed = Color(12 / 255f, 15 / 255f, 22 / 255f, 0.24f, ColorSpaces.DisplayP3)
+    val PlanarDarkBorder = Color(1f, 1f, 1f, 0.14f, ColorSpaces.DisplayP3)
 
-    val GlassElevatedTop = Color(1f, 1f, 1f, 0.16f, ColorSpaces.DisplayP3)
-    val GlassElevatedBottom = Color(1f, 1f, 1f, 0.042f, ColorSpaces.DisplayP3)
+    val PlanarLightStandard = Color(1f, 1f, 1f, 0.44f, ColorSpaces.DisplayP3)
+    val PlanarLightElevated = Color(1f, 1f, 1f, 0.64f, ColorSpaces.DisplayP3)
+    val PlanarLightRecessed = Color(18 / 255f, 24 / 255f, 36 / 255f, 0.06f, ColorSpaces.DisplayP3)
+    val PlanarLightBorder = Color(18 / 255f, 24 / 255f, 36 / 255f, 0.10f, ColorSpaces.DisplayP3)
 
-    val GlassWell = Color(10 / 255f, 14 / 255f, 22 / 255f, 0.20f, ColorSpaces.DisplayP3)
-    val GlassControlFill = Color(1f, 1f, 1f, 0.11f, ColorSpaces.DisplayP3)
-    val GlassControlSubtle = Color(1f, 1f, 1f, 0.06f, ColorSpaces.DisplayP3)
+    // MR VST Optical Scrim tokens (high legibility against bright sunlit kitchens)
+    val MrPanelScrimTop = Color(18 / 255f, 22 / 255f, 30 / 255f, 0.84f, ColorSpaces.DisplayP3)
+    val MrPanelScrimBottom = Color(13 / 255f, 16 / 255f, 23 / 255f, 0.78f, ColorSpaces.DisplayP3)
+    val MrPillScrim = Color(10 / 255f, 13 / 255f, 19 / 255f, 0.88f, ColorSpaces.DisplayP3)
+    val MrRimHighlight = Color(1f, 1f, 1f, 0.22f, ColorSpaces.DisplayP3)
+    val MrTextPrimary = Color(246 / 255f, 247 / 255f, 250 / 255f, 1f, ColorSpaces.DisplayP3)
+    val MrTextSecondary = Color(204 / 255f, 210 / 255f, 220 / 255f, 1f, ColorSpaces.DisplayP3)
 
-    // Chromatic prism dispersion & Fresnel rim reflection hues
-    val SpecularHighlight = Color(1f, 1f, 1f, 0.72f, ColorSpaces.DisplayP3)
-    val SpecularMid = Color(1f, 1f, 1f, 0.14f, ColorSpaces.DisplayP3)
-    val SpecularBounce = Color(1f, 1f, 1f, 0.34f, ColorSpaces.DisplayP3)
-    val PrismCyan = Color(154 / 255f, 228 / 255f, 255 / 255f, 0.44f, ColorSpaces.DisplayP3)
-    val PrismWarm = Color(255 / 255f, 222 / 255f, 182 / 255f, 0.36f, ColorSpaces.DisplayP3)
+    val GlassFrostTop = Color(1f, 1f, 1f, 0.10f, ColorSpaces.DisplayP3)
+    val GlassFrostMid = Color(1f, 1f, 1f, 0.04f, ColorSpaces.DisplayP3)
+    val GlassFrostBottom = Color(1f, 1f, 1f, 0.02f, ColorSpaces.DisplayP3)
+
+    val GlassElevatedTop = Color(1f, 1f, 1f, 0.14f, ColorSpaces.DisplayP3)
+    val GlassElevatedBottom = Color(1f, 1f, 1f, 0.05f, ColorSpaces.DisplayP3)
+
+    val GlassWell = Color(10 / 255f, 14 / 255f, 22 / 255f, 0.22f, ColorSpaces.DisplayP3)
+    val GlassControlFill = Color(1f, 1f, 1f, 0.12f, ColorSpaces.DisplayP3)
+    val GlassControlSubtle = Color(1f, 1f, 1f, 0.07f, ColorSpaces.DisplayP3)
+
+    // Subtle neutral Fresnel rim tokens
+    val SpecularHighlight = Color(1f, 1f, 1f, 0.34f, ColorSpaces.DisplayP3)
+    val SpecularMid = Color(1f, 1f, 1f, 0.12f, ColorSpaces.DisplayP3)
+    val SpecularBounce = Color(1f, 1f, 1f, 0.20f, ColorSpaces.DisplayP3)
+    val PrismCyan = Color(154 / 255f, 214 / 255f, 244 / 255f, 0.22f, ColorSpaces.DisplayP3)
+    val PrismWarm = Color(242 / 255f, 212 / 255f, 178 / 255f, 0.20f, ColorSpaces.DisplayP3)
 
     val SageCrystal = Color(
-        red = 30 / 255f,
-        green = 166 / 255f,
-        blue = 112 / 255f,
+        red = 25 / 255f,
+        green = 122 / 255f,
+        blue = 80 / 255f,
         alpha = 255 / 255f,
         colorSpace = ColorSpaces.DisplayP3,
     )
     val SageBright = Color(
-        red = 116 / 255f,
-        green = 228 / 255f,
-        blue = 176 / 255f,
+        red = 104 / 255f,
+        green = 211 / 255f,
+        blue = 160 / 255f,
         alpha = 255 / 255f,
         colorSpace = ColorSpaces.DisplayP3,
     )
-    val SageGlow = Color(30 / 255f, 166 / 255f, 112 / 255f, 0.16f, ColorSpaces.DisplayP3)
+    val SageGlow = Color(30 / 255f, 166 / 255f, 112 / 255f, 0.14f, ColorSpaces.DisplayP3)
 
     @Composable
     fun adaptiveSage(): Color = if (isSystemInDarkTheme()) SageBright else SageCrystal
@@ -302,50 +332,53 @@ object KitchenColors {
     @Composable
     fun adaptiveIce(): Color = if (isSystemInDarkTheme()) IceMist else IceText
 
+    @Composable
+    fun adaptiveRose(): Color = if (isSystemInDarkTheme()) RoseAlert else RoseText
+
     val HoneyAmber = Color(
-        red = 248 / 255f,
-        green = 200 / 255f,
-        blue = 108 / 255f,
+        red = 240 / 255f,
+        green = 189 / 255f,
+        blue = 89 / 255f,
         alpha = 255 / 255f,
         colorSpace = ColorSpaces.DisplayP3,
     )
 
     val RoseAlert = Color(
-        red = 255 / 255f,
-        green = 112 / 255f,
-        blue = 128 / 255f,
+        red = 242 / 255f,
+        green = 107 / 255f,
+        blue = 118 / 255f,
         alpha = 255 / 255f,
         colorSpace = ColorSpaces.DisplayP3,
     )
-    val RoseGlow = Color(255 / 255f, 112 / 255f, 128 / 255f, 0.20f, ColorSpaces.DisplayP3)
+    val RoseGlow = Color(242 / 255f, 107 / 255f, 118 / 255f, 0.16f, ColorSpaces.DisplayP3)
 
     val IceMist = Color(
         red = 136 / 255f,
-        green = 208 / 255f,
-        blue = 255 / 255f,
+        green = 200 / 255f,
+        blue = 247 / 255f,
         alpha = 255 / 255f,
         colorSpace = ColorSpaces.DisplayP3,
     )
-    val IceGlow = Color(136 / 255f, 208 / 255f, 255 / 255f, 0.15f, ColorSpaces.DisplayP3)
+    val IceGlow = Color(136 / 255f, 200 / 255f, 247 / 255f, 0.13f, ColorSpaces.DisplayP3)
 
     fun visualTagPalette(tag: ActionVisualTag): Pair<Color, Color> = when (tag) {
-        ActionVisualTag.PREP -> IceMist to Color(102 / 255f, 184 / 255f, 255 / 255f, 0.18f, ColorSpaces.DisplayP3)
-        ActionVisualTag.BOIL -> Color(104 / 255f, 226 / 255f, 220 / 255f, 1f, ColorSpaces.DisplayP3) to
-            Color(104 / 255f, 226 / 255f, 220 / 255f, 0.18f, ColorSpaces.DisplayP3)
-        ActionVisualTag.STEAM -> Color(162 / 255f, 218 / 255f, 255 / 255f, 1f, ColorSpaces.DisplayP3) to
-            Color(162 / 255f, 218 / 255f, 255 / 255f, 0.18f, ColorSpaces.DisplayP3)
-        ActionVisualTag.SIMMER -> HoneyAmber to Color(248 / 255f, 196 / 255f, 104 / 255f, 0.18f, ColorSpaces.DisplayP3)
-        ActionVisualTag.SAUCE -> ChampagneAccent to Color(244 / 255f, 152 / 255f, 102 / 255f, 0.20f, ColorSpaces.DisplayP3)
-        ActionVisualTag.PLATE -> SageCrystal to Color(116 / 255f, 228 / 255f, 176 / 255f, 0.18f, ColorSpaces.DisplayP3)
-        ActionVisualTag.FRY -> RoseAlert to Color(255 / 255f, 128 / 255f, 118 / 255f, 0.19f, ColorSpaces.DisplayP3)
+        ActionVisualTag.PREP -> IceMist to Color(102 / 255f, 184 / 255f, 255 / 255f, 0.14f, ColorSpaces.DisplayP3)
+        ActionVisualTag.BOIL -> Color(104 / 255f, 214 / 255f, 210 / 255f, 1f, ColorSpaces.DisplayP3) to
+            Color(104 / 255f, 214 / 255f, 210 / 255f, 0.14f, ColorSpaces.DisplayP3)
+        ActionVisualTag.STEAM -> Color(158 / 255f, 210 / 255f, 248 / 255f, 1f, ColorSpaces.DisplayP3) to
+            Color(158 / 255f, 210 / 255f, 248 / 255f, 0.14f, ColorSpaces.DisplayP3)
+        ActionVisualTag.SIMMER -> HoneyAmber to Color(240 / 255f, 189 / 255f, 89 / 255f, 0.14f, ColorSpaces.DisplayP3)
+        ActionVisualTag.SAUCE -> ChampagneAccent to Color(230 / 255f, 165 / 255f, 108 / 255f, 0.14f, ColorSpaces.DisplayP3)
+        ActionVisualTag.PLATE -> SageBright to Color(104 / 255f, 211 / 255f, 160 / 255f, 0.14f, ColorSpaces.DisplayP3)
+        ActionVisualTag.FRY -> RoseAlert to Color(242 / 255f, 107 / 255f, 118 / 255f, 0.14f, ColorSpaces.DisplayP3)
     }
 
     fun dishAuraColor(seed: String): Color {
         val palette = listOf(
-            Color(244 / 255f, 174 / 255f, 114 / 255f, 0.22f, ColorSpaces.DisplayP3),
-            Color(136 / 255f, 208 / 255f, 255 / 255f, 0.20f, ColorSpaces.DisplayP3),
-            Color(116 / 255f, 228 / 255f, 176 / 255f, 0.20f, ColorSpaces.DisplayP3),
-            Color(210 / 255f, 170 / 255f, 255 / 255f, 0.19f, ColorSpaces.DisplayP3),
+            Color(230 / 255f, 165 / 255f, 108 / 255f, 0.16f, ColorSpaces.DisplayP3),
+            Color(136 / 255f, 200 / 255f, 247 / 255f, 0.16f, ColorSpaces.DisplayP3),
+            Color(104 / 255f, 211 / 255f, 160 / 255f, 0.16f, ColorSpaces.DisplayP3),
+            Color(198 / 255f, 168 / 255f, 238 / 255f, 0.16f, ColorSpaces.DisplayP3),
         )
         return palette[(seed.hashCode() and 0x7FFFFFFF) % palette.size]
     }
@@ -362,136 +395,135 @@ enum class GlassSurfaceTone {
 }
 
 /**
- * Optical Translucent Refractive Glass modifier for PICO OS 6:
- * - Activates native compositor frosted-glass refraction & ambient light highlights
- *   (`Material.Thin` + `MaterialHighlight.Visible`) so real room lighting refracts through each card.
- * - Adds razor-sharp Fresnel chromatic dispersion edge bevels + diagonal caustic light sweep.
- * - On interactive cards, attaches native 90Hz compositor hover light-pool tracking (`spatialHoverEffect()`).
+ * Clean Spatial Surface modifier for Planar Windows, Subwindows, and Sheets:
+ * - Restores native PICO OS 6 hardware frosted glass (`Material.Thin` + `MaterialHighlight.Visible`)
+ *   for non-recessed containers, with subtle top tint/glow and a crisp Fresnel specular rim.
+ * - Keeps Z-offset subtle and omits diagonal rainbow streaks.
  */
+@Composable
 fun Modifier.liquidGlassSurface(
-    elevationZ: Float = 8f,
-    cornerRadius: Dp = 24.dp,
+    elevationZ: Float = 0f,
+    cornerRadius: Dp = KitchenRadii.Card,
     tone: GlassSurfaceTone = GlassSurfaceTone.STANDARD,
     interactiveHover: Boolean = false,
-    hoverScale: Float = 1.018f,
+    hoverScale: Float = 1.008f,
     customAccent: Color? = null,
 ): Modifier {
+    val dark = isSystemInDarkTheme()
     val shape = RoundedCornerShape(cornerRadius)
-    val fillBrush = when {
-        customAccent != null && tone == GlassSurfaceTone.ELEVATED -> Brush.linearGradient(
-            0f to customAccent.copy(alpha = 0.14f),
-            0.38f to KitchenColors.GlassFrostTop,
-            0.76f to KitchenColors.GlassFrostBottom,
-            1f to customAccent.copy(alpha = 0.05f),
+
+    val fillBrush = when (tone) {
+        GlassSurfaceTone.RECESSED -> Brush.verticalGradient(
+            listOf(
+                if (dark) KitchenColors.GlassWell else Color(18 / 255f, 24 / 255f, 36 / 255f, 0.06f, ColorSpaces.DisplayP3),
+                if (dark) Color(10 / 255f, 14 / 255f, 22 / 255f, 0.12f, ColorSpaces.DisplayP3) else Color(18 / 255f, 24 / 255f, 36 / 255f, 0.03f, ColorSpaces.DisplayP3),
+            ),
         )
+        GlassSurfaceTone.ACCENT_WARM -> Brush.verticalGradient(
+            listOf(
+                KitchenColors.ChampagneAccent.copy(alpha = 0.16f),
+                KitchenColors.GlassFrostBottom,
+            ),
+        )
+        GlassSurfaceTone.ACCENT_SAGE -> Brush.verticalGradient(
+            listOf(
+                KitchenColors.SageBright.copy(alpha = 0.15f),
+                KitchenColors.GlassFrostBottom,
+            ),
+        )
+        GlassSurfaceTone.ACCENT_ROSE -> Brush.verticalGradient(
+            listOf(
+                KitchenColors.RoseAlert.copy(alpha = 0.19f),
+                KitchenColors.GlassFrostBottom,
+            ),
+        )
+        GlassSurfaceTone.ACCENT_ICE -> Brush.verticalGradient(
+            listOf(
+                KitchenColors.IceMist.copy(alpha = 0.15f),
+                KitchenColors.GlassFrostBottom,
+            ),
+        )
+        GlassSurfaceTone.ELEVATED -> {
+            if (customAccent != null) {
+                Brush.verticalGradient(
+                    listOf(
+                        customAccent.copy(alpha = 0.12f),
+                        KitchenColors.GlassElevatedTop,
+                        KitchenColors.GlassElevatedBottom,
+                    ),
+                )
+            } else {
+                Brush.verticalGradient(listOf(KitchenColors.GlassElevatedTop, KitchenColors.GlassElevatedBottom))
+            }
+        }
+        GlassSurfaceTone.STANDARD -> {
+            if (customAccent != null) {
+                Brush.verticalGradient(
+                    listOf(
+                        customAccent.copy(alpha = 0.08f),
+                        KitchenColors.GlassFrostMid,
+                        KitchenColors.GlassFrostBottom,
+                    ),
+                )
+            } else {
+                Brush.verticalGradient(listOf(KitchenColors.GlassFrostTop, KitchenColors.GlassFrostBottom))
+            }
+        }
+    }
+
+    val borderBrush = when {
         customAccent != null -> Brush.linearGradient(
-            0f to customAccent.copy(alpha = 0.09f),
-            0.46f to KitchenColors.GlassFrostMid,
-            1f to KitchenColors.GlassFrostBottom,
-        )
-        tone == GlassSurfaceTone.STANDARD -> Brush.linearGradient(
-            0f to KitchenColors.GlassFrostTop,
-            0.42f to KitchenColors.GlassFrostMid,
-            1f to KitchenColors.GlassFrostBottom,
-        )
-        tone == GlassSurfaceTone.ELEVATED -> Brush.linearGradient(
-            0f to KitchenColors.GlassElevatedTop,
-            0.45f to KitchenColors.GlassFrostTop,
-            1f to KitchenColors.GlassElevatedBottom,
+            listOf(
+                Color.White.copy(alpha = 0.72f),
+                customAccent.copy(alpha = 0.56f),
+                Color.White.copy(alpha = 0.34f),
+            ),
         )
         tone == GlassSurfaceTone.RECESSED -> Brush.linearGradient(
-            0f to KitchenColors.GlassWell,
-            1f to Color(10 / 255f, 14 / 255f, 22 / 255f, 0.10f, ColorSpaces.DisplayP3),
-        )
-        tone == GlassSurfaceTone.ACCENT_WARM -> Brush.linearGradient(
-            0f to Color(255 / 255f, 206 / 255f, 158 / 255f, 0.16f, ColorSpaces.DisplayP3),
-            0.52f to KitchenColors.ChampagneSoft.copy(alpha = 0.09f),
-            1f to KitchenColors.GlassFrostBottom,
-        )
-        tone == GlassSurfaceTone.ACCENT_SAGE -> Brush.linearGradient(
-            0f to Color(140 / 255f, 240 / 255f, 194 / 255f, 0.15f, ColorSpaces.DisplayP3),
-            0.55f to KitchenColors.SageGlow.copy(alpha = 0.09f),
-            1f to KitchenColors.GlassFrostBottom,
+            listOf(
+                if (dark) Color(1f, 1f, 1f, 0.14f) else Color(18 / 255f, 24 / 255f, 36 / 255f, 0.10f),
+                if (dark) Color(1f, 1f, 1f, 0.06f) else Color(18 / 255f, 24 / 255f, 36 / 255f, 0.05f),
+            ),
         )
         tone == GlassSurfaceTone.ACCENT_ROSE -> Brush.linearGradient(
-            0f to Color(255 / 255f, 134 / 255f, 146 / 255f, 0.20f, ColorSpaces.DisplayP3),
-            0.55f to KitchenColors.RoseGlow.copy(alpha = 0.12f),
-            1f to KitchenColors.GlassFrostBottom,
+            listOf(
+                Color.White.copy(alpha = 0.70f),
+                KitchenColors.RoseAlert.copy(alpha = 0.58f),
+                KitchenColors.RoseAlert.copy(alpha = 0.24f),
+            ),
+        )
+        tone == GlassSurfaceTone.ACCENT_WARM -> Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = 0.70f),
+                KitchenColors.HoneyAmber.copy(alpha = 0.50f),
+                Color.White.copy(alpha = 0.26f),
+            ),
+        )
+        tone == GlassSurfaceTone.ACCENT_SAGE -> Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = 0.70f),
+                KitchenColors.SageBright.copy(alpha = 0.48f),
+                Color.White.copy(alpha = 0.26f),
+            ),
         )
         else -> Brush.linearGradient(
-            0f to Color(156 / 255f, 218 / 255f, 255 / 255f, 0.15f, ColorSpaces.DisplayP3),
-            0.55f to KitchenColors.IceGlow.copy(alpha = 0.09f),
-            1f to KitchenColors.GlassFrostBottom,
+            listOf(
+                Color.White.copy(alpha = if (dark) 0.56f else 0.72f),
+                if (dark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.32f),
+            ),
         )
     }
 
-    // Prismatic Fresnel dispersion rim: bright top-left specular -> subtle chromatic refraction -> bottom ambient bounce
-    val rimBrush = when {
-        customAccent != null -> Brush.linearGradient(
-            0f to Color.White.copy(alpha = 0.78f),
-            0.22f to customAccent.copy(alpha = 0.66f),
-            0.52f to KitchenColors.PrismCyan.copy(alpha = 0.22f),
-            0.78f to customAccent.copy(alpha = 0.20f),
-            1f to Color.White.copy(alpha = 0.42f),
-        )
-        tone == GlassSurfaceTone.RECESSED -> Brush.linearGradient(
-            0f to Color(1f, 1f, 1f, 0.16f),
-            0.5f to Color(1f, 1f, 1f, 0.04f),
-            1f to Color(1f, 1f, 1f, 0.12f),
-        )
-        tone == GlassSurfaceTone.ACCENT_WARM -> Brush.linearGradient(
-            0f to Color.White.copy(alpha = 0.74f),
-            0.35f to KitchenColors.ChampagneBorder,
-            0.75f to KitchenColors.PrismWarm,
-            1f to Color.White.copy(alpha = 0.34f),
-        )
-        tone == GlassSurfaceTone.ACCENT_SAGE -> Brush.linearGradient(
-            0f to Color.White.copy(alpha = 0.72f),
-            0.35f to Color(116 / 255f, 228 / 255f, 176 / 255f, 0.56f, ColorSpaces.DisplayP3),
-            0.72f to KitchenColors.PrismCyan.copy(alpha = 0.26f),
-            1f to Color.White.copy(alpha = 0.32f),
-        )
-        tone == GlassSurfaceTone.ACCENT_ROSE -> Brush.linearGradient(
-            0f to Color.White.copy(alpha = 0.76f),
-            0.38f to Color(255 / 255f, 112 / 255f, 128 / 255f, 0.62f, ColorSpaces.DisplayP3),
-            1f to Color(255 / 255f, 182 / 255f, 190 / 255f, 0.36f, ColorSpaces.DisplayP3),
-        )
-        tone == GlassSurfaceTone.ACCENT_ICE -> Brush.linearGradient(
-            0f to Color.White.copy(alpha = 0.74f),
-            0.35f to KitchenColors.PrismCyan,
-            0.75f to Color(136 / 255f, 208 / 255f, 255 / 255f, 0.26f, ColorSpaces.DisplayP3),
-            1f to Color.White.copy(alpha = 0.34f),
-        )
-        tone == GlassSurfaceTone.ELEVATED -> Brush.linearGradient(
-            0f to Color.White.copy(alpha = 0.78f),
-            0.24f to KitchenColors.PrismCyan.copy(alpha = 0.34f),
-            0.52f to KitchenColors.SpecularMid,
-            0.80f to KitchenColors.PrismWarm.copy(alpha = 0.28f),
-            1f to Color.White.copy(alpha = 0.44f),
-        )
-        else -> Brush.linearGradient(
-            0f to KitchenColors.SpecularHighlight,
-            0.26f to KitchenColors.PrismCyan.copy(alpha = 0.26f),
-            0.55f to KitchenColors.SpecularMid,
-            0.82f to KitchenColors.PrismWarm.copy(alpha = 0.20f),
-            1f to KitchenColors.SpecularBounce,
-        )
-    }
-
-    val topSheenColor = customAccent ?: Color.White
-    val topSheenAlpha = when {
-        customAccent != null -> 0.14f
-        tone == GlassSurfaceTone.RECESSED -> 0.02f
-        tone == GlassSurfaceTone.ELEVATED -> 0.13f
-        else -> 0.09f
+    val subtleStereoZ = when {
+        tone == GlassSurfaceTone.RECESSED -> 0f
+        elevationZ >= 14f -> (elevationZ * 0.65f).coerceIn(6f, 14f)
+        else -> 0f
     }
 
     val useHardwareGlass = tone != GlassSurfaceTone.RECESSED
-    // The card ITSELF floats directly in 3D stereo space via zOffset (no second stacked backing shell!)
-    val stereoZPx = if (tone == GlassSurfaceTone.RECESSED) 0f else (elevationZ * 3.4f).coerceIn(16f, 96f)
     val withMaterial = if (useHardwareGlass) {
         this
-            .zOffset { stereoZPx }
+            .then(if (subtleStereoZ > 0f) Modifier.zOffset { subtleStereoZ } else Modifier)
             .clip(shape)
             .backgroundMaterial(
                 enable = true,
@@ -500,48 +532,45 @@ fun Modifier.liquidGlassSurface(
             )
     } else {
         this
-            .zOffset { stereoZPx }
+            .then(if (subtleStereoZ > 0f) Modifier.zOffset { subtleStereoZ } else Modifier)
             .clip(shape)
+    }
+
+    val topGlowColor = customAccent ?: Color.White
+    val topGlowAlpha = when {
+        customAccent != null -> 0.10f
+        tone == GlassSurfaceTone.RECESSED -> 0f
+        tone == GlassSurfaceTone.ELEVATED -> 0.09f
+        else -> 0.06f
     }
 
     val base = withMaterial
         .background(fillBrush, shape)
-        .drawBehind {
-            // 1. Subtle overhead ambient specular light bloom on the card's own glass surface
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        topSheenColor.copy(alpha = topSheenAlpha),
-                        Color.Transparent,
-                    ),
-                    center = Offset(size.width * 0.15f, -size.height * 0.04f),
-                    radius = (size.width * 0.68f).coerceAtLeast(120f),
-                ),
-            )
-            // 2. Whisper-subtle diagonal caustic refraction across the single glass plane (no inner double borders!)
-            if (tone != GlassSurfaceTone.RECESSED) {
-                drawRect(
-                    brush = Brush.linearGradient(
-                        0.00f to Color.Transparent,
-                        0.28f to Color.Transparent,
-                        0.40f to Color.White.copy(alpha = 0.075f),
-                        0.48f to (customAccent ?: KitchenColors.PrismCyan).copy(alpha = 0.04f),
-                        0.58f to Color.Transparent,
-                        1.00f to Color.Transparent,
-                        start = Offset(0f, 0f),
-                        end = Offset(size.width * 0.85f, size.height * 0.95f),
-                    ),
-                )
-            }
-        }
-        // Single seamless razor-fine Fresnel edge right on the card's outer contour
-        .border(width = 1.dp, brush = rimBrush, shape = shape)
+        .then(
+            if (topGlowAlpha > 0f) {
+                Modifier.drawBehind {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                topGlowColor.copy(alpha = topGlowAlpha),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.16f, -size.height * 0.04f),
+                            radius = (size.width * 0.65f).coerceAtLeast(120f),
+                        ),
+                    )
+                }
+            } else {
+                Modifier
+            },
+        )
+        .border(width = 1.dp, brush = borderBrush, shape = shape)
 
     return if (interactiveHover) {
         base
             .spatialHoverEffect()
             .spatialHoverEffect { ctx ->
-                animation(spring(dampingRatio = 0.84f, stiffness = 1280f, delayMillis = 0)) {
+                animation(spring(dampingRatio = 0.86f, stiffness = 1280f, delayMillis = 0)) {
                     scale(if (ctx.isActive) hoverScale else 1f, origin = TransformOrigin.Center)
                 }
             }
@@ -551,59 +580,64 @@ fun Modifier.liquidGlassSurface(
 }
 
 /**
- * Single-body Optical MR Passthrough Glass Specular Overlay:
- * Layers seamlessly onto PICO OS 6's native `AttachmentPanelStyle(Material.Regular, MaterialHighlight.Visible)`
- * with zero concentric double borders so the panel itself reads as one unified piece of 3D optical glass.
+ * Clean translucent glass overlay for Full-Space MR (`StageStyle.Mixed`) panels.
+ * Harmonizes with PICO OS 6 native `Material.Regular` without opaque dark scrims or glare streaks.
  */
-fun Modifier.mrGlassSpecularOverlay(
-    cornerRadius: Dp = 28.dp,
+fun Modifier.mrReadablePanelSurface(
+    cornerRadius: Dp = KitchenRadii.Panel,
     accentRim: Color? = null,
 ): Modifier {
     val shape = RoundedCornerShape(cornerRadius)
-    val rimBrush = if (accentRim != null) {
-        Brush.linearGradient(
-            0f to Color.White.copy(alpha = 0.78f),
-            0.26f to accentRim.copy(alpha = 0.66f),
-            0.55f to KitchenColors.PrismCyan.copy(alpha = 0.24f),
-            0.82f to accentRim.copy(alpha = 0.22f),
-            1f to Color.White.copy(alpha = 0.40f),
-        )
-    } else {
-        Brush.linearGradient(
-            0f to Color.White.copy(alpha = 0.72f),
-            0.28f to KitchenColors.PrismCyan.copy(alpha = 0.30f),
-            0.56f to Color.White.copy(alpha = 0.10f),
-            0.82f to KitchenColors.PrismWarm.copy(alpha = 0.24f),
-            1f to Color.White.copy(alpha = 0.36f),
-        )
-    }
+    val rimBrush = Brush.linearGradient(
+        listOf(
+            Color.White.copy(alpha = 0.72f),
+            (accentRim ?: KitchenColors.PrismCyan).copy(alpha = 0.50f),
+            Color.White.copy(alpha = 0.34f),
+        ),
+    )
     return this
+        .clip(shape)
         .drawBehind {
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        (accentRim ?: Color.White).copy(alpha = 0.13f),
+                        (accentRim ?: Color.White).copy(alpha = 0.12f),
                         Color.Transparent,
                     ),
                     center = Offset(size.width * 0.16f, -size.height * 0.04f),
-                    radius = (size.width * 0.76f).coerceAtLeast(140f),
-                ),
-            )
-            drawRect(
-                brush = Brush.linearGradient(
-                    0.00f to Color.Transparent,
-                    0.30f to Color.Transparent,
-                    0.42f to Color.White.copy(alpha = 0.07f),
-                    0.50f to (accentRim ?: KitchenColors.PrismCyan).copy(alpha = 0.04f),
-                    0.60f to Color.Transparent,
-                    1.00f to Color.Transparent,
-                    start = Offset(0f, 0f),
-                    end = Offset(size.width * 0.82f, size.height * 0.90f),
+                    radius = (size.width * 0.72f).coerceAtLeast(140f),
                 ),
             )
         }
         .border(1.dp, rimBrush, shape)
 }
+
+/**
+ * Theme-adaptive subtle pill container for MR dosage tags, countertop timer capsules, and feedback HUDs.
+ */
+@Composable
+fun Modifier.mrReadablePill(
+    cornerRadius: Dp = KitchenRadii.Pill,
+    accentRim: Color? = null,
+): Modifier {
+    val dark = isSystemInDarkTheme()
+    val shape = RoundedCornerShape(cornerRadius)
+    val fillColor = if (dark) Color(1f, 1f, 1f, 0.10f) else Color(18 / 255f, 24 / 255f, 36 / 255f, 0.065f)
+    val borderColor = accentRim?.copy(alpha = 0.45f)
+        ?: if (dark) Color.White.copy(alpha = 0.24f) else Color(18 / 255f, 24 / 255f, 36 / 255f, 0.14f)
+    return this
+        .clip(shape)
+        .background(fillColor, shape)
+        .border(1.dp, borderColor, shape)
+}
+
+/**
+ * Backward-compatible alias that delegates to [mrReadablePanelSurface] without diagonal glare streaks.
+ */
+fun Modifier.mrGlassSpecularOverlay(
+    cornerRadius: Dp = KitchenRadii.Panel,
+    accentRim: Color? = null,
+): Modifier = mrReadablePanelSurface(cornerRadius = cornerRadius, accentRim = accentRim)
 
 @Composable
 fun EnableWideGamutWindow() {
@@ -954,12 +988,36 @@ object KitchenIcons {
     }
 
     val AlarmClock: Painter = CrispVectorPainter {
-        val st = strokeStyle(0.084f)
-        drawCircle(Color.White, radius = size.minDimension * 0.30f, center = Offset(center.x, size.height * 0.54f), style = st)
-        drawLine(Color.White, Offset(size.width * 0.20f, size.height * 0.26f), Offset(size.width * 0.34f, size.height * 0.16f), st.width, StrokeCap.Round)
-        drawLine(Color.White, Offset(size.width * 0.80f, size.height * 0.26f), Offset(size.width * 0.66f, size.height * 0.16f), st.width, StrokeCap.Round)
-        drawLine(Color.White, Offset(center.x, size.height * 0.54f), Offset(center.x, size.height * 0.36f), st.width, StrokeCap.Round)
-        drawLine(Color.White, Offset(center.x, size.height * 0.54f), Offset(size.width * 0.63f, size.height * 0.58f), st.width, StrokeCap.Round)
+        val st = strokeStyle(0.082f)
+        val dialCenter = Offset(center.x, size.height * 0.55f)
+        drawCircle(
+            color = Color.White,
+            radius = size.minDimension * 0.33f,
+            center = dialCenter,
+            style = st,
+        )
+        // Balanced curved twin-bell arcs sitting cleanly on top shoulders of the dial
+        drawArc(
+            color = Color.White,
+            startAngle = 195f,
+            sweepAngle = 78f,
+            useCenter = false,
+            topLeft = Offset(size.width * 0.13f, size.height * 0.14f),
+            size = Size(size.width * 0.26f, size.height * 0.24f),
+            style = st,
+        )
+        drawArc(
+            color = Color.White,
+            startAngle = -93f,
+            sweepAngle = 78f,
+            useCenter = false,
+            topLeft = Offset(size.width * 0.61f, size.height * 0.14f),
+            size = Size(size.width * 0.26f, size.height * 0.24f),
+            style = st,
+        )
+        // Crisp 12-and-3 hands
+        drawLine(Color.White, dialCenter, Offset(center.x, size.height * 0.37f), st.width, StrokeCap.Round)
+        drawLine(Color.White, dialCenter, Offset(size.width * 0.65f, dialCenter.y), st.width, StrokeCap.Round)
     }
 
     val StoveBurner: Painter = CrispVectorPainter {
@@ -1063,5 +1121,116 @@ object KitchenIcons {
             close()
         }
         drawPath(hand, Color.White, style = st)
+    }
+
+    val ChevronDown: Painter = CrispVectorPainter {
+        val sw = size.minDimension * 0.092f
+        drawLine(Color.White, Offset(size.width * 0.24f, size.height * 0.38f), Offset(size.width * 0.50f, size.height * 0.66f), sw, StrokeCap.Round)
+        drawLine(Color.White, Offset(size.width * 0.50f, size.height * 0.66f), Offset(size.width * 0.76f, size.height * 0.38f), sw, StrokeCap.Round)
+    }
+
+    val Microphone: Painter = CrispVectorPainter {
+        val st = strokeStyle(0.080f)
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(size.width * 0.38f, size.height * 0.14f),
+            size = Size(size.width * 0.24f, size.height * 0.42f),
+            cornerRadius = CornerRadius(size.minDimension * 0.12f, size.minDimension * 0.12f),
+            style = st,
+        )
+        drawArc(
+            color = Color.White,
+            startAngle = 0f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(size.width * 0.26f, size.height * 0.28f),
+            size = Size(size.width * 0.48f, size.height * 0.40f),
+            style = st,
+        )
+        drawLine(Color.White, Offset(center.x, size.height * 0.68f), Offset(center.x, size.height * 0.84f), st.width, StrokeCap.Round)
+        drawLine(Color.White, Offset(size.width * 0.34f, size.height * 0.84f), Offset(size.width * 0.66f, size.height * 0.84f), st.width, StrokeCap.Round)
+    }
+
+    val MicrophoneOff: Painter = CrispVectorPainter {
+        val st = strokeStyle(0.080f)
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(size.width * 0.38f, size.height * 0.14f),
+            size = Size(size.width * 0.24f, size.height * 0.42f),
+            cornerRadius = CornerRadius(size.minDimension * 0.12f, size.minDimension * 0.12f),
+            style = st,
+        )
+        drawArc(
+            color = Color.White,
+            startAngle = 18f,
+            sweepAngle = 144f,
+            useCenter = false,
+            topLeft = Offset(size.width * 0.26f, size.height * 0.28f),
+            size = Size(size.width * 0.48f, size.height * 0.40f),
+            style = st,
+        )
+        drawLine(Color.White, Offset(center.x, size.height * 0.68f), Offset(center.x, size.height * 0.84f), st.width, StrokeCap.Round)
+        drawLine(Color.White, Offset(size.width * 0.18f, size.height * 0.20f), Offset(size.width * 0.82f, size.height * 0.82f), st.width, StrokeCap.Round)
+    }
+
+    val SummonEye: Painter = CrispVectorPainter {
+        val st = strokeStyle(0.080f)
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(size.width * 0.18f, size.height * 0.24f),
+            size = Size(size.width * 0.64f, size.height * 0.46f),
+            cornerRadius = CornerRadius(size.minDimension * 0.12f, size.minDimension * 0.12f),
+            style = st,
+        )
+        drawLine(Color.White, Offset(center.x, size.height * 0.86f), Offset(center.x, size.height * 0.48f), st.width, StrokeCap.Round)
+        drawLine(Color.White, Offset(size.width * 0.36f, size.height * 0.60f), Offset(center.x, size.height * 0.46f), st.width, StrokeCap.Round)
+        drawLine(Color.White, Offset(size.width * 0.64f, size.height * 0.60f), Offset(center.x, size.height * 0.46f), st.width, StrokeCap.Round)
+    }
+
+    val TimelineSchedule: Painter = CrispVectorPainter {
+        val st = strokeStyle(0.082f)
+        drawLine(Color.White, Offset(size.width * 0.18f, size.height * 0.28f), Offset(size.width * 0.64f, size.height * 0.28f), st.width, StrokeCap.Round)
+        drawLine(Color.White, Offset(size.width * 0.36f, size.height * 0.50f), Offset(size.width * 0.82f, size.height * 0.50f), st.width, StrokeCap.Round)
+        drawLine(Color.White, Offset(size.width * 0.24f, size.height * 0.72f), Offset(size.width * 0.72f, size.height * 0.72f), st.width, StrokeCap.Round)
+        drawCircle(Color.White, radius = size.minDimension * 0.06f, center = Offset(size.width * 0.78f, size.height * 0.28f))
+        drawCircle(Color.White, radius = size.minDimension * 0.06f, center = Offset(size.width * 0.20f, size.height * 0.50f))
+    }
+
+    val ShieldAlert: Painter = CrispVectorPainter {
+        val st = strokeStyle(0.080f)
+        val p = Path().apply {
+            moveTo(center.x, size.height * 0.14f)
+            lineTo(size.width * 0.80f, size.height * 0.26f)
+            lineTo(size.width * 0.76f, size.height * 0.58f)
+            cubicTo(size.width * 0.72f, size.height * 0.74f, center.x, size.height * 0.86f, center.x, size.height * 0.86f)
+            cubicTo(center.x, size.height * 0.86f, size.width * 0.28f, size.height * 0.74f, size.width * 0.24f, size.height * 0.58f)
+            lineTo(size.width * 0.20f, size.height * 0.26f)
+            close()
+        }
+        drawPath(p, Color.White, style = st)
+        drawLine(Color.White, Offset(center.x, size.height * 0.36f), Offset(center.x, size.height * 0.54f), st.width, StrokeCap.Round)
+        drawCircle(Color.White, radius = size.minDimension * 0.045f, center = Offset(center.x, size.height * 0.67f))
+    }
+
+    val UndoArrow: Painter = CrispVectorPainter {
+        val st = strokeStyle(0.082f)
+        drawArc(
+            color = Color.White,
+            startAngle = -140f,
+            sweepAngle = 220f,
+            useCenter = false,
+            topLeft = Offset(size.width * 0.22f, size.height * 0.26f),
+            size = Size(size.width * 0.56f, size.height * 0.52f),
+            style = st,
+        )
+        drawLine(Color.White, Offset(size.width * 0.20f, size.height * 0.38f), Offset(size.width * 0.34f, size.height * 0.24f), st.width, StrokeCap.Round)
+        drawLine(Color.White, Offset(size.width * 0.20f, size.height * 0.38f), Offset(size.width * 0.36f, size.height * 0.44f), st.width, StrokeCap.Round)
+    }
+
+    val PauseCircle: Painter = CrispVectorPainter {
+        val st = strokeStyle(0.080f)
+        drawCircle(Color.White, radius = size.minDimension * 0.36f, center = center, style = st)
+        drawLine(Color.White, Offset(size.width * 0.42f, size.height * 0.36f), Offset(size.width * 0.42f, size.height * 0.64f), st.width, StrokeCap.Round)
+        drawLine(Color.White, Offset(size.width * 0.58f, size.height * 0.36f), Offset(size.width * 0.58f, size.height * 0.64f), st.width, StrokeCap.Round)
     }
 }

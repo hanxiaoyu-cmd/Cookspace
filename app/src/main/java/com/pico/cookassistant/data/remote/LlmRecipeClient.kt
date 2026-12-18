@@ -176,6 +176,7 @@ object LlmRecipeClient {
         config: AiSettingsConfig,
         equipment: KitchenEquipmentProfile = KitchenEquipmentProfile(),
         imageCacheDir: File? = null,
+        deferCoverGeneration: Boolean = false,
         onStreamingPreview: ((String) -> Unit)? = null,
     ): Recipe {
         require(config.isChatConfigured) { "请先在「设置」页面填写大模型 Base URL 与 API Key" }
@@ -229,13 +230,17 @@ object LlmRecipeClient {
         if (config.isImageConfigured && imageCacheDir != null) {
             recipe = enrichRecipeWithStepImages(recipe, config, imageCacheDir)
         }
-        // Always synthesize genuine text-free AI culinary artwork (NEVER scraped Bilibili thumbnails!)
+        // Always supply an immediate local semantic cover so users don't block 40s waiting on external diffusion
         if (recipe.coverUrlOrPath.isBlank()) {
-            recipe = enrichRecipeWithAiGeneratedArt(
-                recipe = recipe,
-                imagePromptEn = extractedImagePromptEn,
-                imageCacheDir = imageCacheDir,
-            )
+            recipe = if (deferCoverGeneration) {
+                recipe.copy(coverUrlOrPath = fallbackBundledDishCover(recipe.title))
+            } else {
+                enrichRecipeWithAiGeneratedArt(
+                    recipe = recipe,
+                    imagePromptEn = extractedImagePromptEn,
+                    imageCacheDir = imageCacheDir,
+                )
+            }
         }
         return recipe
     }
@@ -271,17 +276,9 @@ object LlmRecipeClient {
             imageCacheDir = imageCacheDir,
             customPromptEn = imagePromptEn,
         )
-        val updatedSteps = recipe.steps.map { step ->
-            if (step.imageUrlOrPath.isNullOrBlank()) {
-                step.copy(imageUrlOrPath = coverPath)
-            } else {
-                step
-            }
-        }
-        return recipe.copy(
-            coverUrlOrPath = coverPath,
-            steps = updatedSteps,
-        )
+        // Do NOT copy finished-dish cover onto every cooking step; let steps without bespoke images
+        // display clean semantic ActionTagVisualBanner cards.
+        return recipe.copy(coverUrlOrPath = coverPath)
     }
 
     private fun extractOptionalImagePromptEn(rawJson: String): String = runCatching {
@@ -362,7 +359,7 @@ object LlmRecipeClient {
         return isJpeg || isPng || isWebp
     }
 
-    private fun fallbackBundledDishCover(dishTitle: String): String = when {
+    fun fallbackBundledDishCover(dishTitle: String): String = when {
         dishTitle.contains("宫保") || dishTitle.contains("鸡丁") ->
             "asset://recipe_covers/kung_pao_chicken.jpg"
         dishTitle.contains("牛") || dishTitle.contains("排骨") || dishTitle.contains("焖") || dishTitle.contains("炖") ->

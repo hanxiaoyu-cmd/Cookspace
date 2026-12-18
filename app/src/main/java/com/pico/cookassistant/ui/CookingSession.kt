@@ -15,6 +15,7 @@ import com.pico.cookassistant.data.local.SampleRecipes
 import com.pico.cookassistant.data.remote.BilibiliGuideClient
 import com.pico.cookassistant.data.remote.LlmRecipeClient
 import com.pico.cookassistant.data.remote.WebRecipeParser
+import com.pico.cookassistant.domain.TimeFormat
 import com.pico.cookassistant.domain.model.AiSettingsConfig
 import com.pico.cookassistant.domain.model.BilibiliCandidate
 import com.pico.cookassistant.domain.model.BilibiliStreamInfo
@@ -29,7 +30,9 @@ import com.pico.cookassistant.domain.scheduler.ParallelSchedulePlan
 import com.pico.cookassistant.domain.timer.KitchenTimerItem
 import com.pico.cookassistant.domain.timer.MultiTimerEngine
 import com.pico.cookassistant.domain.timer.TimerAlertEvent
+import com.pico.cookassistant.domain.timer.TimerRiskStatus
 import com.pico.spatial.core.ecs.Entity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,12 +41,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class MainNavTab(val title: String) {
     RECIPES("菜谱"),
-    PREP("备料"),
     GUIDE("跟做"),
-    TIMELINE("排程"),
     SETTINGS("设置"),
 }
 
@@ -59,6 +62,7 @@ data class SavedMrPose(
     val yawDegrees: Float,
     val scale: Float = 1.0f,
     val dockedToSurface: Boolean = false,
+    val userCustomized: Boolean = false,
 )
 
 class CookingStateHolder(context: Context) {
@@ -69,18 +73,22 @@ class CookingStateHolder(context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var toastDismissJob: Job? = null
+    private var activeLoadingJob: Job? = null
 
     // Navigation & container state
     var selectedTabIndex by mutableIntStateOf(0)
-    var isSideWingExpanded by mutableStateOf(true)
-    var sideWingMode by mutableStateOf(SideWingMode.MENU)
+    var isSideWingExpanded by mutableStateOf(false)
+    var isPrepWingExpanded by mutableStateOf(false)
+    var sideWingMode by mutableStateOf(SideWingMode.TIMER)
     var isInMrStage by mutableStateOf(false)
+    var mrStepSubTabIndex by mutableIntStateOf(0) // 0 = 当前步骤, 1 = 食材清单
 
-    // Recipes & strict user-chosen multi-dish menu
+    // Recipes & multi-dish menu + active focus dish
     val allRecipes = mutableStateListOf<Recipe>()
     val selectedRecipeIds = mutableStateListOf<String>()
     var activeGuideRecipeId by mutableStateOf("")
     val stepIndexByRecipe = mutableStateMapOf<String, Int>()
+    var detailSheetRecipeId by mutableStateOf<String?>(null)
 
     // Prep checklist persistence
     val checkedPrepKeys = mutableStateListOf<String>()
@@ -90,6 +98,14 @@ class CookingStateHolder(context: Context) {
     var isRecalibratingTiming by mutableStateOf(false)
     var loadingMessage by mutableStateOf("")
     var statusBannerMessage by mutableStateOf("")
+    var toastUndoLabel by mutableStateOf<String?>(null)
+    var toastUndoAction by mutableStateOf<(() -> Unit)?>(null)
+
+    // Global Cooking Pause & Completion states (shared seamlessly across Planar & MR)
+    var isCookingSessionPaused by mutableStateOf(false)
+    private val pausedBySessionTimerIds = LinkedHashSet<String>()
+    var completedSummaryRecord by mutableStateOf<CookingHistoryRecord?>(null)
+
     private data class CachedStreamEntry(
         val info: BilibiliStreamInfo,
         val fetchedAtMs: Long,
@@ -97,6 +113,8 @@ class CookingStateHolder(context: Context) {
 
     companion object {
         private const val STREAM_CACHE_TTL_MS = 45L * 60L * 1000L
+        private const val MAX_MENU_RECIPES = 6
+        const val MAX_MR_CLOCK_SLOTS = 4
     }
 
     val bilibiliCandidates = mutableStateListOf<BilibiliCandidate>()
@@ -113,19 +131,22 @@ class CookingStateHolder(context: Context) {
     var isVideoCurrentlyPlaying by mutableStateOf(false)
     private val videoPositionByRecipe = LinkedHashMap<String, Int>()
 
-    // Timers & ringing dialog state
+    // Timers, fixed MR 3D clock slot bindings & ringing dialog state
     val activeTimers = mutableStateListOf<KitchenTimerItem>()
+    val mrClockSlotTimerIds = mutableStateListOf<String?>(null, null, null, null)
     var activeAlertDialogEvent by mutableStateOf<TimerAlertEvent?>(null)
     var isSoundAlertEnabled by mutableStateOf(true)
     var customTimerDraftSeconds by mutableIntStateOf(180)
+    var customTimerDraftLabel by mutableStateOf("灶台计时")
 
     // MR spatial workspace state & pose persistence across MR re-entries
     var isPlaneSenseEnabled by mutableStateOf(true)
+    var isMrWallSnapEnabled by mutableStateOf(false)
     var isMrLayoutLocked by mutableStateOf(false)
     var isMrHandGestureEnabled by mutableStateOf(true)
     var isMrHandPermissionGranted by mutableStateOf(false)
-    var isMrIngredientBowlVisible by mutableStateOf(true)
-    var isMrIngredientCardExpanded by mutableStateOf(false)
+    var hasSeenMrGestureGuide by mutableStateOf(false)
+    var isMrGestureGuideVisible by mutableStateOf(false)
     val mrExpandedClockSlots = mutableStateListOf<Int>()
     var mrVideoScale by mutableFloatStateOf(1.10f)
     var mrStepScale by mutableFloatStateOf(1.00f)
@@ -135,6 +156,45 @@ class CookingStateHolder(context: Context) {
     val mrSavedPoses = LinkedHashMap<String, SavedMrPose>()
     var mrSurfaceSnapFeedback by mutableStateOf("已就绪")
     var mrResetLayoutToken by mutableIntStateOf(0)
+    var mrSummonPanelsToken by mutableIntStateOf(0)
+
+    // On-demand In-Step AI Chef Q&A
+    var isCopilotBusy by mutableStateOf(false)
+    var copilotStreamingDraft by mutableStateOf("")
+    val copilotHistory = mutableStateListOf<CopilotQaTurn>()
+
+    // Kitchen equipment profile, check-in history & AI config
+    val cookingHistory = mutableStateListOf<CookingHistoryRecord>()
+    var aiSettings by mutableStateOf(AiSettingsConfig())
+    var equipmentProfile by mutableStateOf(KitchenEquipmentProfile())
+
+    init {
+        val builtins = SampleRecipes.all
+        val customs = store.loadCustomRecipes().filter { it.id !in SampleRecipes.builtinIds }
+        allRecipes.addAll(builtins)
+        allRecipes.addAll(customs)
+        allRecipes.forEach { stepIndexByRecipe[it.id] = 0 }
+
+        val validIds = allRecipes.map { it.id }.toSet()
+        val persistedSelected = store.loadSelectedRecipeIds()
+            .filter { it in validIds }
+            .distinct()
+            .take(1)
+        selectedRecipeIds.addAll(persistedSelected)
+        activeGuideRecipeId = persistedSelected.firstOrNull().orEmpty()
+
+        checkedPrepKeys.addAll(store.loadCheckedPrepItems())
+        aiSettings = store.loadAiSettings()
+        equipmentProfile = store.loadEquipmentProfile()
+        isSoundAlertEnabled = store.loadSoundEnabled()
+        cookingHistory.addAll(store.loadCookingHistory())
+        hasSeenMrGestureGuide = store.loadHasSeenMrGestureGuide()
+        isMrGestureGuideVisible = !hasSeenMrGestureGuide
+        loadPersistedMrPoses()
+
+        startMonotonicTimerTicker()
+        backfillMissingRecipeCoversInBackground()
+    }
 
     fun toggleMrClockExpanded(slot: Int) {
         if (slot in mrExpandedClockSlots) {
@@ -144,15 +204,66 @@ class CookingStateHolder(context: Context) {
         }
     }
 
+    fun dismissMrGestureGuide() {
+        isMrGestureGuideVisible = false
+        if (!hasSeenMrGestureGuide) {
+            hasSeenMrGestureGuide = true
+            store.saveHasSeenMrGestureGuide(true)
+        }
+    }
+
+    fun showMrGestureGuide() {
+        isMrGestureGuideVisible = true
+    }
+
+    fun persistMrSavedPoses() {
+        val arr = JSONArray()
+        mrSavedPoses.forEach { (key, pose) ->
+            arr.put(
+                JSONObject()
+                    .put("key", key)
+                    .put("x", pose.x.toDouble())
+                    .put("y", pose.y.toDouble())
+                    .put("z", pose.z.toDouble())
+                    .put("yaw", pose.yawDegrees.toDouble())
+                    .put("scale", pose.scale.toDouble())
+                    .put("docked", pose.dockedToSurface)
+                    .put("custom", pose.userCustomized),
+            )
+        }
+        store.saveMrSavedPosesRaw(arr.toString())
+    }
+
+    private fun loadPersistedMrPoses() {
+        val raw = store.loadMrSavedPosesRaw()
+        if (raw.isBlank()) return
+        runCatching {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val key = obj.optString("key")
+                if (key.isBlank()) continue
+                mrSavedPoses[key] = SavedMrPose(
+                    x = obj.optDouble("x", 0.0).toFloat(),
+                    y = obj.optDouble("y", 1.35).toFloat(),
+                    z = obj.optDouble("z", -1.15).toFloat(),
+                    yawDegrees = obj.optDouble("yaw", 0.0).toFloat(),
+                    scale = obj.optDouble("scale", 1.0).toFloat(),
+                    dockedToSurface = obj.optBoolean("docked", false),
+                    userCustomized = obj.optBoolean("custom", false),
+                )
+            }
+        }
+    }
+
     fun ensureActiveRecipeForMr(): Recipe? {
         activeGuideRecipe?.let { return it }
         val first = allRecipes.firstOrNull() ?: return null
-        if (first.id !in selectedRecipeIds) {
-            selectedRecipeIds.add(first.id)
-            store.saveSelectedRecipeIds(selectedRecipeIds.toList())
-        }
+        selectedRecipeIds.clear()
+        selectedRecipeIds.add(first.id)
+        store.saveSelectedRecipeIds(listOf(first.id))
         activeGuideRecipeId = first.id
-        showToast("已为你载入热门教程《${first.title}》")
+        showToast("已为你载入教程《${first.title}》")
         return first
     }
 
@@ -173,40 +284,8 @@ class CookingStateHolder(context: Context) {
             else -> 0.75f
         }
         videoPlaybackSpeed = next
-        val label = if (next < 1.0f) "0.75× 慢放看动作" else "${next}× 播放"
-        showToast("已切换教程视频为 $label")
-    }
-
-    // On-demand In-Step AI Chef Q&A
-    var isCopilotBusy by mutableStateOf(false)
-    var copilotStreamingDraft by mutableStateOf("")
-    val copilotHistory = mutableStateListOf<CopilotQaTurn>()
-
-    // Kitchen equipment profile, check-in history & AI config
-    val cookingHistory = mutableStateListOf<CookingHistoryRecord>()
-    var aiSettings by mutableStateOf(AiSettingsConfig())
-    var equipmentProfile by mutableStateOf(KitchenEquipmentProfile())
-
-    init {
-        val builtins = SampleRecipes.all
-        val customs = store.loadCustomRecipes().filter { it.id !in SampleRecipes.builtinIds }
-        allRecipes.addAll(builtins)
-        allRecipes.addAll(customs)
-        allRecipes.forEach { stepIndexByRecipe[it.id] = 0 }
-
-        val validIds = allRecipes.map { it.id }.toSet()
-        val persistedSelected = store.loadSelectedRecipeIds().filter { it in validIds }
-        selectedRecipeIds.addAll(persistedSelected)
-        activeGuideRecipeId = persistedSelected.firstOrNull().orEmpty()
-
-        checkedPrepKeys.addAll(store.loadCheckedPrepItems())
-        aiSettings = store.loadAiSettings()
-        equipmentProfile = store.loadEquipmentProfile()
-        isSoundAlertEnabled = store.loadSoundEnabled()
-        cookingHistory.addAll(store.loadCookingHistory())
-
-        startMonotonicTimerTicker()
-        backfillMissingRecipeCoversInBackground()
+        val label = if (next < 1.0f) "0.75× 慢放" else "${next}× 播放"
+        showToast("教程倍速：$label", 2200L)
     }
 
     private fun backfillMissingRecipeCoversInBackground() {
@@ -233,48 +312,48 @@ class CookingStateHolder(context: Context) {
                     val idx = allRecipes.indexOfFirst { it.id == recipe.id }
                     if (idx >= 0) {
                         val current = allRecipes[idx]
-                        val cleanedSteps = if (current.sourceType == RecipeSourceType.AI_GENERATED) {
-                            current.steps.map { s ->
-                                val oldImg = s.imageUrlOrPath.orEmpty()
-                                if (oldImg.isBlank() || oldImg.contains("hdslb.com") || oldImg.contains("bilibili.com")) {
-                                    s.copy(imageUrlOrPath = aiCover)
-                                } else {
-                                    s
-                                }
-                            }
-                        } else {
-                            current.steps
-                        }
-                        allRecipes[idx] = current.copy(
-                            coverUrlOrPath = aiCover,
-                            steps = cleanedSteps,
-                        )
+                        allRecipes[idx] = current.copy(coverUrlOrPath = aiCover)
                         changed = true
                     }
                 }
             }
             if (changed) {
-                store.saveCustomRecipes(allRecipes)
+                scope.launch(Dispatchers.IO) { store.saveCustomRecipes(allRecipes.toList()) }
             }
         }
     }
 
-    fun showToast(message: String, durationMs: Long = 3500L) {
+    fun showToast(
+        message: String,
+        durationMs: Long = 3500L,
+        undoLabel: String? = null,
+        onUndo: (() -> Unit)? = null,
+    ) {
         statusBannerMessage = message
+        toastUndoLabel = if (onUndo != null) (undoLabel ?: "撤销") else null
+        toastUndoAction = onUndo
         toastDismissJob?.cancel()
         if (message.isNotBlank()) {
             toastDismissJob = scope.launch {
                 delay(durationMs)
                 if (statusBannerMessage == message) {
-                    statusBannerMessage = ""
+                    dismissToast()
                 }
             }
         }
     }
 
+    fun triggerToastUndo() {
+        val action = toastUndoAction ?: return
+        dismissToast()
+        action()
+    }
+
     fun dismissToast() {
         toastDismissJob?.cancel()
         statusBannerMessage = ""
+        toastUndoLabel = null
+        toastUndoAction = null
     }
 
     val selectedRecipes: List<Recipe>
@@ -299,25 +378,39 @@ class CookingStateHolder(context: Context) {
 
     val activeTimerCountBadge: Int
         get() = activeTimers.count {
-            it.status != com.pico.cookassistant.domain.timer.TimerRiskStatus.COMPLETED || !it.acknowledged
+            it.status != TimerRiskStatus.COMPLETED || !it.acknowledged
         }
 
-    fun toggleSelectRecipe(recipeId: String) {
+    val soonestActiveTimer: KitchenTimerItem?
+        get() = activeTimers.firstOrNull { it.isRinging }
+            ?: activeTimers.filter { it.status == TimerRiskStatus.RUNNING || it.status == TimerRiskStatus.OVERTIME }
+                .minByOrNull { it.remainingMillis }
+            ?: activeTimers.firstOrNull()
+
+    fun toggleMenuRecipe(recipeId: String) {
+        val recipe = allRecipes.firstOrNull { it.id == recipeId } ?: return
         if (recipeId in selectedRecipeIds) {
             selectedRecipeIds.remove(recipeId)
             if (activeGuideRecipeId == recipeId) {
                 activeGuideRecipeId = selectedRecipeIds.firstOrNull().orEmpty()
             }
+            store.saveSelectedRecipeIds(selectedRecipeIds.toList())
+            showToast("已从今日菜单移出《${recipe.title}》", 2400L)
         } else {
-            selectedRecipeIds.add(recipeId)
-            activeGuideRecipeId = recipeId
-            if (!isInMrStage) {
-                sideWingMode = SideWingMode.MENU
-                isSideWingExpanded = true
+            if (selectedRecipeIds.size >= MAX_MENU_RECIPES) {
+                showToast("今日菜单最多同时排程 $MAX_MENU_RECIPES 道菜")
+                return
             }
+            selectedRecipeIds.add(recipeId)
+            if (activeGuideRecipeId.isBlank()) {
+                activeGuideRecipeId = recipeId
+            }
+            store.saveSelectedRecipeIds(selectedRecipeIds.toList())
+            showToast("已加入今日菜单《${recipe.title}》（共 ${selectedRecipeIds.size} 道）", 2400L)
         }
-        store.saveSelectedRecipeIds(selectedRecipeIds.toList())
     }
+
+    fun toggleSelectRecipe(recipeId: String) = toggleMenuRecipe(recipeId)
 
     fun removeRecipeFromMenu(recipeId: String) {
         if (selectedRecipeIds.remove(recipeId)) {
@@ -329,39 +422,65 @@ class CookingStateHolder(context: Context) {
     }
 
     fun clearSelectedMenu() {
+        val prev = selectedRecipeIds.toList()
+        val prevActive = activeGuideRecipeId
         selectedRecipeIds.clear()
         activeGuideRecipeId = ""
         store.saveSelectedRecipeIds(emptyList())
-        showToast("已清空今日菜单清单")
+        showToast(
+            message = "已清空今日菜单",
+            durationMs = 4500L,
+            undoLabel = "撤销",
+            onUndo = {
+                selectedRecipeIds.clear()
+                selectedRecipeIds.addAll(prev)
+                activeGuideRecipeId = prevActive
+                store.saveSelectedRecipeIds(prev)
+            },
+        )
     }
 
     fun switchActiveGuideRecipe(recipeId: String) {
-        if (recipeId !in selectedRecipeIds) {
-            selectedRecipeIds.add(recipeId)
-            store.saveSelectedRecipeIds(selectedRecipeIds.toList())
-        }
+        allRecipes.firstOrNull { it.id == recipeId } ?: return
+        selectedRecipeIds.clear()
+        selectedRecipeIds.add(recipeId)
+        store.saveSelectedRecipeIds(listOf(recipeId))
         activeGuideRecipeId = recipeId
+        completedSummaryRecord = null
         val step = activeGuideStep
         if (step?.videoTimestampSeconds != null) {
             seekVideoToSeconds(step.videoTimestampSeconds)
         }
     }
 
-    fun jumpToRecipeStep(recipeId: String, stepIndex: Int, switchToGuideTab: Boolean = false) {
+    /**
+     * Opens a recipe for cooking while preserving its existing step progress unless [stepIndex] is specified.
+     */
+    fun openRecipeForCooking(
+        recipeId: String,
+        stepIndex: Int? = null,
+        switchToGuideTab: Boolean = true,
+    ) {
         val recipe = allRecipes.firstOrNull { it.id == recipeId } ?: return
-        val clamped = stepIndex.coerceIn(0, (recipe.steps.size - 1).coerceAtLeast(0))
-        if (recipeId !in selectedRecipeIds) {
-            selectedRecipeIds.add(recipeId)
-            store.saveSelectedRecipeIds(selectedRecipeIds.toList())
-        }
+        selectedRecipeIds.clear()
+        selectedRecipeIds.add(recipeId)
+        store.saveSelectedRecipeIds(listOf(recipeId))
         activeGuideRecipeId = recipeId
-        stepIndexByRecipe[recipeId] = clamped
-        recipe.steps.getOrNull(clamped)?.videoTimestampSeconds?.let { ts ->
+        completedSummaryRecord = null
+        isCookingSessionPaused = false
+        val targetIndex = (stepIndex ?: (stepIndexByRecipe[recipeId] ?: 0))
+            .coerceIn(0, (recipe.steps.size - 1).coerceAtLeast(0))
+        stepIndexByRecipe[recipeId] = targetIndex
+        recipe.steps.getOrNull(targetIndex)?.videoTimestampSeconds?.let { ts ->
             seekVideoToSeconds(ts)
         }
         if (switchToGuideTab) {
             selectedTabIndex = MainNavTab.GUIDE.ordinal
         }
+    }
+
+    fun jumpToRecipeStep(recipeId: String, stepIndex: Int, switchToGuideTab: Boolean = false) {
+        openRecipeForCooking(recipeId = recipeId, stepIndex = stepIndex, switchToGuideTab = switchToGuideTab)
     }
 
     fun moveGuideStep(delta: Int) {
@@ -394,10 +513,16 @@ class CookingStateHolder(context: Context) {
     }
 
     fun resetPrepItemsForSelected() {
-        val prefixes = selectedRecipes.map { "${it.id}::" }
-        checkedPrepKeys.removeAll { key -> prefixes.any { key.startsWith(it) } }
+        val targetId = activeGuideRecipe?.id ?: return
+        val prefix = "$targetId::"
+        checkedPrepKeys.removeAll { it.startsWith(prefix) }
         store.saveCheckedPrepItems(checkedPrepKeys.toSet())
-        showToast("已重置当前菜品的备料勾选")
+        showToast("已重置当前备料勾选", 2400L)
+    }
+
+    fun findTimerForStep(recipeId: String?, stepIndex: Int?): KitchenTimerItem? {
+        if (recipeId.isNullOrBlank() || stepIndex == null) return null
+        return activeTimers.firstOrNull { it.recipeId == recipeId && it.stepIndex == stepIndex }
     }
 
     fun startCurrentStepTimer(
@@ -406,12 +531,22 @@ class CookingStateHolder(context: Context) {
     ) {
         val recipe = activeGuideRecipe
         val step = activeGuideStep
+        val existing = findTimerForStep(recipe?.id, step?.index)
+        if (existing != null) {
+            if (existing.status == TimerRiskStatus.PAUSED) {
+                togglePauseTimer(existing.id)
+                showToast("已继续「${existing.label}」计时", 2200L)
+            } else {
+                showToast("该步骤正在计时（余 ${TimeFormat.formatClock(existing.remainingSeconds)}）", 2400L)
+            }
+            return
+        }
         val targetDuration = (durationOverrideSeconds ?: step?.durationSeconds ?: customTimerDraftSeconds)
             .coerceIn(10, 7200)
         val label = if (recipe != null && step != null) {
             "${recipe.title} · ${step.title}"
         } else {
-            "灶台自定义计时"
+            customTimerDraftLabel.ifBlank { "灶台自定义计时" }
         }
         startNamedTimer(
             label = label,
@@ -422,12 +557,45 @@ class CookingStateHolder(context: Context) {
         )
     }
 
+    fun startTimerInMrSlot(
+        slotIndex: Int,
+        label: String,
+        durationSeconds: Int,
+        potZoneLabel: String? = null,
+    ): String {
+        val id = startNamedTimerInternal(
+            label = label,
+            durationSeconds = durationSeconds,
+            recipeId = null,
+            stepIndex = null,
+            potZoneLabel = potZoneLabel,
+            preferredMrSlot = slotIndex.coerceIn(0, MAX_MR_CLOCK_SLOTS - 1),
+        )
+        return id
+    }
+
     fun startNamedTimer(
         label: String,
         durationSeconds: Int,
         recipeId: String? = null,
         stepIndex: Int? = null,
         potZoneLabel: String? = null,
+    ): String = startNamedTimerInternal(
+        label = label,
+        durationSeconds = durationSeconds,
+        recipeId = recipeId,
+        stepIndex = stepIndex,
+        potZoneLabel = potZoneLabel,
+        preferredMrSlot = null,
+    )
+
+    private fun startNamedTimerInternal(
+        label: String,
+        durationSeconds: Int,
+        recipeId: String?,
+        stepIndex: Int?,
+        potZoneLabel: String?,
+        preferredMrSlot: Int?,
     ): String {
         val safeSeconds = durationSeconds.coerceIn(10, 7200)
         val id = timerEngine.startTimer(
@@ -437,19 +605,18 @@ class CookingStateHolder(context: Context) {
             stepIndex = stepIndex,
             potZoneLabel = potZoneLabel,
         )
-        if (!isInMrStage) {
-            sideWingMode = SideWingMode.TIMER
-            isSideWingExpanded = true
+        val targetSlot = when {
+            preferredMrSlot != null && preferredMrSlot in mrClockSlotTimerIds.indices -> preferredMrSlot
+            else -> mrClockSlotTimerIds.indexOfFirst { slotTimerId ->
+                slotTimerId == null || activeTimers.none { it.id == slotTimerId }
+            }
+        }
+        if (targetSlot in mrClockSlotTimerIds.indices) {
+            mrClockSlotTimerIds[targetSlot] = id
         }
         refreshTimersNow()
-        val mins = safeSeconds / 60
-        val secs = safeSeconds % 60
-        val durStr = when {
-            mins == 0 -> "${secs}秒"
-            secs == 0 -> "${mins}分钟"
-            else -> "${mins}分${secs}秒"
-        }
-        showToast("已启动计时 · $label（$durStr）")
+        val durStr = TimeFormat.formatHumanDuration(safeSeconds)
+        showToast("已启动计时 · $label（$durStr）", 2600L)
         return id
     }
 
@@ -487,11 +654,55 @@ class CookingStateHolder(context: Context) {
     }
 
     fun removeTimer(timerId: String) {
+        val snapshotItem = activeTimers.firstOrNull { it.id == timerId }
+        val boundSlot = mrClockSlotTimerIds.indexOfFirst { it == timerId }
         soundPlayer.unbindTimerBeaconEntity(timerId)
         timerEngine.removeTimer(timerId)
+        if (boundSlot >= 0) {
+            mrClockSlotTimerIds[boundSlot] = null
+        }
         if (activeAlertDialogEvent?.timerId == timerId) {
             activeAlertDialogEvent = null
         }
+        refreshTimersNow()
+
+        if (snapshotItem != null) {
+            val restoreSec = snapshotItem.remainingSeconds.coerceAtLeast(10)
+            showToast(
+                message = "已移除「${snapshotItem.label}」",
+                durationMs = 5000L,
+                undoLabel = "撤销",
+                onUndo = {
+                    val restoredId = timerEngine.startTimer(
+                        label = snapshotItem.label,
+                        durationSeconds = restoreSec,
+                        recipeId = snapshotItem.recipeId,
+                        stepIndex = snapshotItem.stepIndex,
+                        potZoneLabel = snapshotItem.potZoneLabel,
+                    )
+                    if (boundSlot in mrClockSlotTimerIds.indices && mrClockSlotTimerIds[boundSlot] == null) {
+                        mrClockSlotTimerIds[boundSlot] = restoredId
+                    } else {
+                        val freeSlot = mrClockSlotTimerIds.indexOfFirst { it == null }
+                        if (freeSlot >= 0) mrClockSlotTimerIds[freeSlot] = restoredId
+                    }
+                    refreshTimersNow()
+                },
+            )
+        }
+    }
+
+    fun clearCompletedTimers() {
+        val doneIds = activeTimers
+            .filter { it.status == TimerRiskStatus.COMPLETED || it.status == TimerRiskStatus.OVERTIME }
+            .map { it.id }
+        doneIds.forEach { id ->
+            soundPlayer.unbindTimerBeaconEntity(id)
+            timerEngine.removeTimer(id)
+            val idx = mrClockSlotTimerIds.indexOfFirst { it == id }
+            if (idx >= 0) mrClockSlotTimerIds[idx] = null
+        }
+        activeAlertDialogEvent = null
         refreshTimersNow()
     }
 
@@ -509,18 +720,113 @@ class CookingStateHolder(context: Context) {
         showToast(if (enabled) "已开启计时提示音" else "已静音计时提示音", 2000L)
     }
 
-    fun updateAiSettingsConfig(newConfig: AiSettingsConfig) {
-        val normalized = newConfig.copy(enableStreaming = true, enableVoiceControl = false)
+    fun updateAiSettingsConfig(newConfig: AiSettingsConfig, silent: Boolean = false) {
+        val normalized = newConfig.copy(enableStreaming = true)
         aiSettings = normalized
         store.saveAiSettings(normalized)
-        showToast("已保存设置 · ${normalized.providerPreset.displayName}")
+        if (!silent) {
+            showToast("已保存设置 · ${normalized.providerPreset.displayName}", 2200L)
+        }
     }
 
     fun updateEquipmentProfile(newProfile: KitchenEquipmentProfile) {
         equipmentProfile = newProfile
         store.saveEquipmentProfile(newProfile)
-        showToast("已切换厨房设备 · ${newProfile.shortSummary}")
+        showToast("已切换厨房设备 · ${newProfile.shortSummary}", 2200L)
     }
+
+    // --- Global Pause / Resume / Completion ---
+
+    fun pauseCookingSession() {
+        if (isCookingSessionPaused) return
+        pausedBySessionTimerIds.clear()
+        activeTimers.forEach { item ->
+            if (item.status == TimerRiskStatus.RUNNING) {
+                timerEngine.togglePauseResume(item.id)
+                pausedBySessionTimerIds.add(item.id)
+            }
+        }
+        isVideoPausedRequested = true
+        isCookingSessionPaused = true
+        refreshTimersNow()
+        showToast("已暂离暂停 · 运行中计时与视频已冻结", 2600L)
+    }
+
+    fun resumeCookingSession() {
+        if (!isCookingSessionPaused) return
+        pausedBySessionTimerIds.forEach { id ->
+            val current = activeTimers.firstOrNull { it.id == id }
+            if (current != null && current.status == TimerRiskStatus.PAUSED) {
+                timerEngine.togglePauseResume(id)
+            }
+        }
+        pausedBySessionTimerIds.clear()
+        isVideoPausedRequested = false
+        isCookingSessionPaused = false
+        refreshTimersNow()
+        showToast("欢迎回来 · 计时已恢复", 2200L)
+    }
+
+    fun exitCookingToRecipes() {
+        isCookingSessionPaused = false
+        pausedBySessionTimerIds.clear()
+        isVideoPausedRequested = true
+        selectedTabIndex = MainNavTab.RECIPES.ordinal
+    }
+
+    fun completeCurrentDishCheckIn(tasteNote: String = "") {
+        val dish = activeGuideRecipe ?: selectedRecipes.firstOrNull()
+        if (dish == null) {
+            showToast("请先选择一道菜谱再打卡")
+            return
+        }
+        val record = CookingHistoryRecord(
+            id = "checkin_${System.currentTimeMillis()}",
+            recipeTitles = listOf(dish.title),
+            completedAtEpochMs = System.currentTimeMillis(),
+            elapsedMinutes = (dish.computedTotalSeconds / 60).coerceAtLeast(1),
+            savedParallelSeconds = 0,
+            notes = tasteNote.ifBlank { "完成空间烹饪" },
+        )
+        cookingHistory.add(0, record)
+        scope.launch(Dispatchers.IO) { store.saveCookingHistory(cookingHistory.toList()) }
+        completedSummaryRecord = record
+        isVideoPausedRequested = true
+    }
+
+    fun updateCompletedSummaryNote(tasteNote: String) {
+        val current = completedSummaryRecord ?: return
+        val updated = current.copy(notes = tasteNote)
+        completedSummaryRecord = updated
+        val idx = cookingHistory.indexOfFirst { it.id == current.id }
+        if (idx >= 0) {
+            cookingHistory[idx] = updated
+            scope.launch(Dispatchers.IO) { store.saveCookingHistory(cookingHistory.toList()) }
+        }
+        showToast("已记录口味评价：$tasteNote", 2000L)
+    }
+
+    fun dismissCompletedSummary(
+        clearFinishedTimers: Boolean = false,
+    ) {
+        val finishedId = activeGuideRecipe?.id
+        completedSummaryRecord = null
+        if (clearFinishedTimers) {
+            clearCompletedTimers()
+        }
+        if (finishedId != null) {
+            stepIndexByRecipe[finishedId] = 0
+        }
+        if (!isInMrStage) {
+            selectedTabIndex = MainNavTab.RECIPES.ordinal
+        }
+    }
+
+    fun recordCookingCheckIn(notes: String = "") {
+        completeCurrentDishCheckIn(tasteNote = notes)
+    }
+
+    // --- Recipe Calibration, Deletion & Remote Import ---
 
     fun recalibrateActiveRecipeForEquipment() {
         val target = activeGuideRecipe ?: return
@@ -543,10 +849,10 @@ class CookingStateHolder(context: Context) {
                 if (idx >= 0) {
                     allRecipes[idx] = updated
                     if (updated.sourceType != RecipeSourceType.BUILTIN) {
-                        store.saveCustomRecipes(allRecipes)
+                        withContext(Dispatchers.IO) { store.saveCustomRecipes(allRecipes.toList()) }
                     }
                 }
-                showToast("AI 已按「${equipmentProfile.shortSummary}」重新校准本菜参考时长与火候")
+                showToast("AI 已按「${equipmentProfile.shortSummary}」重算参考时长与火候")
             } catch (e: Throwable) {
                 showToast("AI 校准失败：${e.message ?: "请检查网络"}")
             } finally {
@@ -556,20 +862,47 @@ class CookingStateHolder(context: Context) {
     }
 
     fun deleteCustomRecipe(recipeId: String) {
-        val target = allRecipes.firstOrNull { it.id == recipeId } ?: return
+        val idx = allRecipes.indexOfFirst { it.id == recipeId }
+        if (idx < 0) return
+        val target = allRecipes[idx]
         if (target.id in SampleRecipes.builtinIds || target.sourceType == RecipeSourceType.BUILTIN) return
-        allRecipes.removeAll { it.id == recipeId }
+        val wasSelected = recipeId in selectedRecipeIds
+        val wasActive = activeGuideRecipeId == recipeId
+
+        allRecipes.removeAt(idx)
         selectedRecipeIds.remove(recipeId)
         store.saveSelectedRecipeIds(selectedRecipeIds.toList())
-        if (activeGuideRecipeId == recipeId) {
+        if (wasActive) {
             activeGuideRecipeId = selectedRecipeIds.firstOrNull().orEmpty()
         }
-        store.saveCustomRecipes(allRecipes)
-        showToast("已移除《${target.title}》")
+        scope.launch(Dispatchers.IO) { store.saveCustomRecipes(allRecipes.toList()) }
+
+        showToast(
+            message = "已移除《${target.title}》",
+            durationMs = 5000L,
+            undoLabel = "撤销",
+            onUndo = {
+                allRecipes.add(idx.coerceIn(0, allRecipes.size), target)
+                if (wasSelected && target.id !in selectedRecipeIds) {
+                    selectedRecipeIds.add(target.id)
+                    store.saveSelectedRecipeIds(selectedRecipeIds.toList())
+                }
+                if (wasActive) activeGuideRecipeId = target.id
+                scope.launch(Dispatchers.IO) { store.saveCustomRecipes(allRecipes.toList()) }
+            },
+        )
     }
 
     fun clearBilibiliCandidates() {
         bilibiliCandidates.clear()
+    }
+
+    fun cancelBusyLoading() {
+        activeLoadingJob?.cancel()
+        activeLoadingJob = null
+        isBusyLoading = false
+        loadingMessage = ""
+        showToast("已取消当前加载", 2000L)
     }
 
     fun searchOrImportExternalTutorial(rawInput: String) {
@@ -578,7 +911,8 @@ class CookingStateHolder(context: Context) {
             showToast("请输入菜名，或粘贴 B站 / 下厨房 / 小红书链接")
             return
         }
-        scope.launch {
+        activeLoadingJob?.cancel()
+        activeLoadingJob = scope.launch {
             isBusyLoading = true
             loadingMessage = "正在识别菜谱来源…"
             try {
@@ -605,7 +939,7 @@ class CookingStateHolder(context: Context) {
                     return@launch
                 }
 
-                loadingMessage = "正在为你甄选实操教学视频…"
+                loadingMessage = "正在筛选实操视频教程…"
                 val candidates = withContext(Dispatchers.IO) {
                     val refined = LlmRecipeClient.refineSearchKeyword(trimmed, aiSettings)
                     val localFiltered = BilibiliGuideClient.searchCookingCandidates(refined, maxResults = 8)
@@ -613,7 +947,8 @@ class CookingStateHolder(context: Context) {
                 }
                 bilibiliCandidates.clear()
                 bilibiliCandidates.addAll(candidates)
-                showToast("找到 ${candidates.size} 个实操视频教程，轻捏即可导入跟做")
+                showToast("找到 ${candidates.size} 个教程，点击即可导入", 2800L)
+            } catch (_: CancellationException) {
             } catch (e: Throwable) {
                 showToast("检索失败：${e.message ?: "请检查网络"}")
             } finally {
@@ -624,10 +959,12 @@ class CookingStateHolder(context: Context) {
     }
 
     fun importBilibiliCandidate(bvid: String) {
-        scope.launch {
+        activeLoadingJob?.cancel()
+        activeLoadingJob = scope.launch {
             isBusyLoading = true
             try {
                 importBilibiliVideoByBvidInternal(bvid)
+            } catch (_: CancellationException) {
             } catch (e: Throwable) {
                 showToast("解析视频教程失败：${e.message ?: "请稍后重试"}")
             } finally {
@@ -638,7 +975,7 @@ class CookingStateHolder(context: Context) {
     }
 
     private suspend fun importBilibiliVideoByBvidInternal(bvid: String) {
-        loadingMessage = "AI 正在提炼真实菜名、食材清单与步骤…"
+        loadingMessage = "AI 正在提炼菜名、食材克数与步骤…"
         val recipe = withContext(Dispatchers.IO) {
             val ctx = BilibiliGuideClient.fetchVideoContext(bvid)
             LlmRecipeClient.extractRecipeFromVideoContext(
@@ -662,9 +999,10 @@ class CookingStateHolder(context: Context) {
             selectedTabIndex = MainNavTab.SETTINGS.ordinal
             return
         }
-        scope.launch {
+        activeLoadingJob?.cancel()
+        activeLoadingJob = scope.launch {
             isBusyLoading = true
-            loadingMessage = "AI 大厨正在定制《$clean》并实时绘制菜品图…"
+            loadingMessage = "AI 大厨正在定制《$clean》菜谱结构…"
             try {
                 val recipe = withContext(Dispatchers.IO) {
                     LlmRecipeClient.generateCustomRecipe(
@@ -672,9 +1010,28 @@ class CookingStateHolder(context: Context) {
                         config = aiSettings,
                         equipment = equipmentProfile,
                         imageCacheDir = store.imageCacheDir,
+                        deferCoverGeneration = true,
                     )
                 }
                 addAndActivateRecipe(recipe, jumpToGuide = true)
+                // Generate AI dish cover asynchronously in background without blocking entry
+                launch {
+                    val aiCover = withContext(Dispatchers.IO) {
+                        LlmRecipeClient.generateOrFallbackAiDishCover(
+                            dishTitle = recipe.title,
+                            recipeId = recipe.id,
+                            imageCacheDir = store.imageCacheDir,
+                        )
+                    }
+                    if (aiCover.isNotBlank() && aiCover != recipe.coverUrlOrPath) {
+                        val idx = allRecipes.indexOfFirst { it.id == recipe.id }
+                        if (idx >= 0) {
+                            allRecipes[idx] = allRecipes[idx].copy(coverUrlOrPath = aiCover)
+                            withContext(Dispatchers.IO) { store.saveCustomRecipes(allRecipes.toList()) }
+                        }
+                    }
+                }
+            } catch (_: CancellationException) {
             } catch (e: Throwable) {
                 showToast("生成失败：${e.message ?: "请检查模型配置"}")
             } finally {
@@ -755,36 +1112,16 @@ class CookingStateHolder(context: Context) {
         }
     }
 
-    fun recordCookingCheckIn(notes: String = "") {
-        val dishes = selectedRecipes.ifEmpty { listOfNotNull(activeGuideRecipe) }
-        if (dishes.isEmpty()) {
-            showToast("请先选择一道菜谱再打卡")
-            return
-        }
-        val plan = CookingScheduler.buildSchedule(dishes)
-        val record = CookingHistoryRecord(
-            id = "checkin_${System.currentTimeMillis()}",
-            recipeTitles = dishes.map { it.title },
-            completedAtEpochMs = System.currentTimeMillis(),
-            elapsedMinutes = (plan.parallelTotalSeconds / 60).coerceAtLeast(1),
-            savedParallelSeconds = plan.savedSeconds,
-            notes = notes.ifBlank { "完成空间烹饪打卡" },
-        )
-        cookingHistory.add(0, record)
-        store.saveCookingHistory(cookingHistory.toList())
-        showToast("出锅打卡成功 · ${record.recipeTitles.joinToString(" + ")}")
-    }
-
     private fun addAndActivateRecipe(recipe: Recipe, jumpToGuide: Boolean) {
         allRecipes.removeAll { it.id == recipe.id }
         allRecipes.add(0, recipe)
         stepIndexByRecipe[recipe.id] = 0
-        if (recipe.id !in selectedRecipeIds) {
-            selectedRecipeIds.add(recipe.id)
-            store.saveSelectedRecipeIds(selectedRecipeIds.toList())
-        }
+        selectedRecipeIds.clear()
+        selectedRecipeIds.add(recipe.id)
+        store.saveSelectedRecipeIds(listOf(recipe.id))
         activeGuideRecipeId = recipe.id
-        store.saveCustomRecipes(allRecipes)
+        completedSummaryRecord = null
+        scope.launch(Dispatchers.IO) { store.saveCustomRecipes(allRecipes.toList()) }
         showToast("已导入《${recipe.title}》（${recipe.ingredients.size} 项食材 · ${recipe.steps.size} 步）")
         if (jumpToGuide) {
             selectedTabIndex = MainNavTab.GUIDE.ordinal
@@ -802,8 +1139,38 @@ class CookingStateHolder(context: Context) {
 
     private fun refreshTimersNow() {
         val (items, alerts) = timerEngine.tick()
-        activeTimers.clear()
-        activeTimers.addAll(items)
+        if (activeTimers.isEmpty() && items.isEmpty()) {
+            return
+        }
+
+        // Differential 1Hz update: only mutate activeTimers when visible second, status, or ack actually changed
+        if (activeTimers.size != items.size) {
+            activeTimers.clear()
+            activeTimers.addAll(items)
+        } else {
+            for (i in items.indices) {
+                val old = activeTimers[i]
+                val next = items[i]
+                val changed = old.id != next.id ||
+                    old.remainingSeconds != next.remainingSeconds ||
+                    old.status != next.status ||
+                    old.acknowledged != next.acknowledged ||
+                    old.totalDurationSeconds != next.totalDurationSeconds ||
+                    old.label != next.label
+                if (changed) {
+                    activeTimers[i] = next
+                }
+            }
+        }
+
+        // Clean up any stale MR slot pointers whose timers no longer exist
+        for (slot in mrClockSlotTimerIds.indices) {
+            val slotId = mrClockSlotTimerIds[slot]
+            if (slotId != null && items.none { it.id == slotId }) {
+                mrClockSlotTimerIds[slot] = null
+            }
+        }
+
         if (alerts.isNotEmpty()) {
             val latest = alerts.last()
             activeAlertDialogEvent = latest

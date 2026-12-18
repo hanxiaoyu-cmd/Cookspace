@@ -76,4 +76,21 @@ class MultiTimerEngineTest {
         assertFalse(restarted.single().isRinging)
         assertTrue(postRestartAlerts.isEmpty())
     }
+
+    @Test
+    fun addSecondsWhileRunning_preservesProgressRatioInsteadOfResettingToZero() {
+        var fakeClockMs = 0L
+        val engine = MultiTimerEngine { fakeClockMs }
+        val timerId = engine.startTimer(label = "小火慢炖", durationSeconds = 100)
+
+        // Advance 80s -> 20s left -> 80% complete
+        fakeClockMs = 80_000L
+        assertEquals(0.8f, engine.tick().first.single().progressFraction, 0.02f)
+
+        // Add +20s -> 40s left out of 120s total -> 66.7% complete (never drops to 0%!)
+        engine.addSeconds(timerId, 20)
+        val afterExtend = engine.tick().first.single()
+        assertEquals(40, afterExtend.remainingSeconds)
+        assertTrue(afterExtend.progressFraction > 0.6f)
+    }
 }

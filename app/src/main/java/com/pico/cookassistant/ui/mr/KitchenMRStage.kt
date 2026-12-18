@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,11 +20,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -44,15 +48,19 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.pico.cookassistant.content.MAIN_WINDOW_CONTAINER_ID
 import com.pico.cookassistant.data.local.SampleRecipes
+import com.pico.cookassistant.domain.StepIngredientMatcher
 import com.pico.cookassistant.domain.TimeFormat
+import com.pico.cookassistant.domain.model.StepActivityType
 import com.pico.cookassistant.domain.timer.KitchenTimerItem
 import com.pico.cookassistant.domain.timer.TimerRiskStatus
 import com.pico.cookassistant.mr.DetectedKitchenPlane
@@ -69,11 +77,17 @@ import com.pico.cookassistant.mr.Vec3
 import com.pico.cookassistant.ui.CookingSession
 import com.pico.cookassistant.ui.CookingStateHolder
 import com.pico.cookassistant.ui.SavedMrPose
+import com.pico.cookassistant.ui.components.CookingCompletionOverlayCard
+import com.pico.cookassistant.ui.components.CookingPausedOverlayCard
 import com.pico.cookassistant.ui.components.StepVisualCard
+import com.pico.cookassistant.ui.screens.IngredientChecklistContent
 import com.pico.cookassistant.ui.theme.DishThemeExtractor
 import com.pico.cookassistant.ui.theme.KitchenColors
 import com.pico.cookassistant.ui.theme.KitchenIcons
+import com.pico.cookassistant.ui.theme.KitchenRadii
 import com.pico.cookassistant.ui.theme.mrGlassSpecularOverlay
+import com.pico.cookassistant.ui.theme.mrReadablePanelSurface
+import com.pico.cookassistant.ui.theme.mrReadablePill
 import com.pico.spatial.core.ecs.AnchorComponent
 import com.pico.spatial.core.ecs.AttachmentPanelComponent
 import com.pico.spatial.core.ecs.CollisionComponent
@@ -95,6 +109,7 @@ import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.sense.base.AnchorUpdate
 import com.pico.spatial.sense.base.TrackingState
+import com.pico.spatial.sense.plane.PlaneAnchor
 import com.pico.spatial.sense.plane.PlaneOrientation
 import com.pico.spatial.sense.plane.PlaneTrackingManager
 import com.pico.spatial.tracking.DataProvider
@@ -111,10 +126,16 @@ import com.pico.spatial.ui.design.Icon
 import com.pico.spatial.ui.design.IconButton
 import com.pico.spatial.ui.design.IconButtonDefaults
 import com.pico.spatial.ui.design.PicoTheme
+import com.pico.spatial.ui.design.SegmentControl
+import com.pico.spatial.ui.design.SegmentControlDefaults
+import com.pico.spatial.ui.design.SegmentItem
 import com.pico.spatial.ui.design.Slider
 import com.pico.spatial.ui.design.SymbolicCircularProgressIndicator
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.ToggleableChip
+import com.pico.spatial.ui.design.containerCornerRadius
+import com.pico.spatial.ui.design.itemContentPadding
+import com.pico.spatial.ui.design.textStyle
 import com.pico.spatial.ui.foundation.content.AttachmentPanelStyle
 import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.foundation.content.panelSize
@@ -135,6 +156,8 @@ import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
@@ -145,14 +168,13 @@ import kotlinx.coroutines.launch
 private const val MAX_MR_CLOCK_SLOTS = 4
 private const val PANEL_ID_HOLO_STEP = "mr-holo-step-panel"
 private const val PANEL_ID_FLOATING_VIDEO = "mr-floating-video-panel"
-private const val PANEL_ID_INGREDIENT_BOWL = "mr-ingredient-bowl-panel"
 private const val PANEL_ID_CONTROL_DOCK = "mr-control-dock-panel"
 private const val PANEL_ID_PALM_HUD = "mr-palm-mini-hud-panel"
 private const val PANEL_ID_GESTURE_FEEDBACK = "mr-gesture-feedback-panel"
 private const val PERM_HAND_TRACKING = "com.picovr.permission.HAND_TRACKING"
 private const val REQ_HAND_TRACKING = 6021
-private const val ASSET_CLOCK_GLB = "asset://mr_clock_timer.glb"
-private const val ASSET_BOWL_GLB = "asset://mr_ingredient_bowl.glb"
+
+private fun uprightYawQuat(yawRadians: Float): Quat = Quat(Vector3(0f, 1f, 0f), yawRadians)
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -187,74 +209,65 @@ private fun toSkeletonSnapshot(
     )
 }
 
-private enum class ClockVisualMode(
-    val ringHex: String,
-    val emissiveHex: String,
-    val showRing: Boolean,
-) {
-    IDLE("90C8F2FF", "183246FF", false),
-    RUNNING("42D492FF", "186E48FF", true),
-    WARNING("F5B542FF", "8C5B0EFF", true),
-    RINGING("FF5C72FF", "B81D34FF", true),
-}
-
 private class ClockBeaconRig(val slotIndex: Int) {
     val groupRoot = Entity().apply { setName("ClockBeaconSlot_$slotIndex") }
-    val modelPivot = Entity().apply { setName("ClockModelPivot_$slotIndex") }
-    var loadedModelEntity: Entity? = null
-    var statusRingEntity: Entity? = null
-    var contactHaloRing: Entity? = null
-    var loadedMode: ClockVisualMode? = null
+    var grabBarEntity: Entity? = null
+    var measuredHeightPx: Int = 0
     var boundTimerId: String? = null
-}
-
-private class IngredientBowlRig {
-    val groupRoot = Entity().apply { setName("IngredientBowlRig") }
-    val modelPivot = Entity().apply { setName("IngredientBowlModelPivot") }
-    var loadedModelEntity: Entity? = null
-    var cardEntity: Entity? = null
-    var contactHaloRing: Entity? = null
 }
 
 private class KitchenMrSceneOwner {
     var pixelDeltaToMetersConverter: ((Offset3D) -> Vector3)? = null
     var workspaceAnchorRoot: Entity? = null
     var stepRigRoot: Entity? = null
+    var stepGrabBarEntity: Entity? = null
     var stepWallHaloBar: Entity? = null
+    var stepMeasuredHeightPx: Int = 0
     var videoRigRoot: Entity? = null
+    var videoGrabBarEntity: Entity? = null
     var videoWallHaloBar: Entity? = null
+    var videoMeasuredHeightPx: Int = 0
     var dockRigRoot: Entity? = null
     var handTrackingRoot: Entity? = null
     var palmHudRigRoot: Entity? = null
     var gestureFeedbackRigRoot: Entity? = null
     val clockRigs = Array(MAX_MR_CLOCK_SLOTS) { ClockBeaconRig(it) }
-    val ingredientRig = IngredientBowlRig()
 
-    // Invisible background plane catalog for silent drag snapping (zero wireframe meshes rendered!)
     var planeRefRoot: Entity? = null
     val detectedPlanes = ConcurrentHashMap<String, DetectedKitchenPlane>()
 
-    fun isIngredientBowlEntity(hit: Entity?): Boolean {
-        var cur = hit
-        while (cur != null) {
-            if (cur.id == ingredientRig.modelPivot.id) return true
-            if (cur.id == ingredientRig.groupRoot.id) return true
-            cur = cur.getParent()
+    var mountedWallUuid: String? = null
+    var mountedWallArea: Float = 0f
+    var mountedLateralOffset: Float = 0f
+    var mountedOffsetY: Float = 0f
+    var userManuallyDraggedPanel: Boolean = false
+    val manuallyMovedClocks = BooleanArray(MAX_MR_CLOCK_SLOTS)
+
+    fun updatePanelGrabOffset(kind: String, heightPx: Int) {
+        if (heightPx <= 0) return
+        if (kind == "step") stepMeasuredHeightPx = heightPx else videoMeasuredHeightPx = heightPx
+        val converter = pixelDeltaToMetersConverter ?: return
+        val halfH = abs(converter(Offset3D(0f, heightPx * 0.5f, 0f)).y).coerceIn(0.14f, 0.56f)
+        if (kind == "step") {
+            stepGrabBarEntity?.components?.get(TransformComponent::class.java)
+                ?.setPosition(Vector3(0f, -(halfH + 0.044f), 0.008f))
+            stepWallHaloBar?.components?.get(TransformComponent::class.java)
+                ?.setPosition(Vector3(0f, halfH + 0.018f, -0.010f))
+        } else if (kind == "video") {
+            videoGrabBarEntity?.components?.get(TransformComponent::class.java)
+                ?.setPosition(Vector3(0f, -(halfH + 0.044f), 0.008f))
+            videoWallHaloBar?.components?.get(TransformComponent::class.java)
+                ?.setPosition(Vector3(0f, halfH + 0.018f, -0.010f))
         }
-        return false
     }
 
-    fun findClockSlot(hit: Entity?): Int? {
-        var cur = hit
-        while (cur != null) {
-            for (clock in clockRigs) {
-                if (cur.id == clock.modelPivot.id || cur.id == clock.groupRoot.id) {
-                    return clock.slotIndex
-                }
-            }
-            cur = cur.getParent()
-        }
-        return null
+    fun updateClockGrabOffset(slot: Int, heightPx: Int) {
+        if (heightPx <= 0 || slot !in clockRigs.indices) return
+        clockRigs[slot].measuredHeightPx = heightPx
+        val converter = pixelDeltaToMetersConverter ?: return
+        val halfH = abs(converter(Offset3D(0f, heightPx * 0.5f, 0f)).y).coerceIn(0.036f, 0.28f)
+        clockRigs[slot].grabBarEntity?.components?.get(TransformComponent::class.java)
+            ?.setPosition(Vector3(0f, -(halfH + 0.034f), 0.008f))
     }
 
     fun findDraggableRig(hit: Entity?): Pair<String, Entity>? {
@@ -263,7 +276,6 @@ private class KitchenMrSceneOwner {
             if (cur.id == stepRigRoot?.id) return "step" to stepRigRoot!!
             if (cur.id == videoRigRoot?.id) return "video" to videoRigRoot!!
             if (cur.id == dockRigRoot?.id) return "dock" to dockRigRoot!!
-            if (cur.id == ingredientRig.groupRoot.id) return "ingredient" to ingredientRig.groupRoot
             for (clock in clockRigs) {
                 if (cur.id == clock.groupRoot.id) return "clock_${clock.slotIndex}" to clock.groupRoot
             }
@@ -281,11 +293,8 @@ private class KitchenMrSceneOwner {
         return false
     }
 
-    /**
-     * PICO OS 6 native-style corner pinch-drag resize with elastic boundary damping.
-     */
     fun applyCornerScaleDelta(kind: String, scaleDelta: Float, state: CookingStateHolder) {
-        if (!scaleDelta.isFinite() || kotlin.math.abs(scaleDelta) < 0.0002f) return
+        if (!scaleDelta.isFinite() || abs(scaleDelta) < 0.0002f) return
         if (kind == "video") {
             val prev = state.mrVideoScale
             val nearBound = (prev <= 0.69f && scaleDelta < 0f) || (prev >= 2.31f && scaleDelta > 0f)
@@ -296,9 +305,17 @@ private class KitchenMrSceneOwner {
             videoRigRoot?.components?.get(TransformComponent::class.java)?.apply {
                 scaleVector = Vector3(next, next, next)
                 val pos = position
-                setPosition(Vector3(pos.x + actualDelta * 0.16f, pos.y - actualDelta * 0.11f, pos.z))
+                val rightAxis = quaternion.rotateVector(Vector3(1f, 0f, 0f))
+                setPosition(
+                    Vector3(
+                        pos.x + rightAxis.x * actualDelta * 0.16f,
+                        pos.y - actualDelta * 0.11f,
+                        pos.z + rightAxis.z * actualDelta * 0.16f,
+                    ),
+                )
             }
-            saveRigPose("video", videoRigRoot, next, state.mrVideoWallDocked, state)
+            saveRigPose("video", videoRigRoot, next, state.mrVideoWallDocked, userCustomized = true, state = state)
+            state.persistMrSavedPoses()
         } else if (kind == "step") {
             val prev = state.mrStepScale
             val nearBound = (prev <= 0.74f && scaleDelta < 0f) || (prev >= 1.81f && scaleDelta > 0f)
@@ -309,9 +326,17 @@ private class KitchenMrSceneOwner {
             stepRigRoot?.components?.get(TransformComponent::class.java)?.apply {
                 scaleVector = Vector3(next, next, next)
                 val pos = position
-                setPosition(Vector3(pos.x + actualDelta * 0.15f, pos.y - actualDelta * 0.14f, pos.z))
+                val rightAxis = quaternion.rotateVector(Vector3(1f, 0f, 0f))
+                setPosition(
+                    Vector3(
+                        pos.x + rightAxis.x * actualDelta * 0.15f,
+                        pos.y - actualDelta * 0.14f,
+                        pos.z + rightAxis.z * actualDelta * 0.15f,
+                    ),
+                )
             }
-            saveRigPose("step", stepRigRoot, next, state.mrStepWallDocked, state)
+            saveRigPose("step", stepRigRoot, next, state.mrStepWallDocked, userCustomized = true, state = state)
+            state.persistMrSavedPoses()
         }
     }
 
@@ -320,6 +345,7 @@ private class KitchenMrSceneOwner {
         rig: Entity?,
         scale: Float,
         docked: Boolean,
+        userCustomized: Boolean,
         state: CookingStateHolder,
     ) {
         val t = rig?.components?.get(TransformComponent::class.java) ?: return
@@ -330,23 +356,16 @@ private class KitchenMrSceneOwner {
             yawDegrees = t.eulerAngles.yaw,
             scale = scale,
             dockedToSurface = docked,
+            userCustomized = userCustomized,
         )
     }
 
     fun saveAllPoses(state: CookingStateHolder) {
-        saveRigPose("step", stepRigRoot, state.mrStepScale, state.mrStepWallDocked, state)
-        saveRigPose("video", videoRigRoot, state.mrVideoScale, state.mrVideoWallDocked, state)
-        saveRigPose("dock", dockRigRoot, 1.0f, false, state)
-        saveRigPose(
-            "ingredient",
-            ingredientRig.groupRoot,
-            1.0f,
-            ingredientRig.contactHaloRing?.selfEnabled == true,
-            state,
-        )
+        saveRigPose("step", stepRigRoot, state.mrStepScale, state.mrStepWallDocked, userManuallyDraggedPanel, state)
+        saveRigPose("video", videoRigRoot, state.mrVideoScale, state.mrVideoWallDocked, userManuallyDraggedPanel, state)
+        saveRigPose("dock", dockRigRoot, 1.0f, state.mrStepWallDocked || state.mrVideoWallDocked, userManuallyDraggedPanel, state)
         clockRigs.forEachIndexed { idx, clock ->
-            val docked = clock.contactHaloRing?.selfEnabled == true
-            saveRigPose("clock_$idx", clock.groupRoot, 1.0f, docked, state)
+            saveRigPose("clock_$idx", clock.groupRoot, 1.0f, false, manuallyMovedClocks[idx], state)
         }
     }
 
@@ -354,49 +373,56 @@ private class KitchenMrSceneOwner {
         resetDefaultPoses(state)
         if (state.mrSavedPoses.isEmpty()) return
 
-        state.mrSavedPoses["step"]?.let { p ->
-            state.mrStepScale = p.scale.coerceIn(0.70f, 1.85f)
-            state.mrStepWallDocked = p.dockedToSurface
-            stepWallHaloBar?.enabled = p.dockedToSurface
-            stepRigRoot?.components?.get(TransformComponent::class.java)?.apply {
-                setPosition(Vector3(p.x, p.y, p.z))
-                setEulerAngles(EulerAngles(0f, p.yawDegrees, 0f))
-                scaleVector = Vector3(state.mrStepScale, state.mrStepScale, state.mrStepScale)
+        if (state.isMrWallSnapEnabled || state.mrSavedPoses["step"]?.dockedToSurface != true) {
+            state.mrSavedPoses["step"]?.let { p ->
+                state.mrStepScale = p.scale.coerceIn(0.70f, 1.85f)
+                val docked = state.isMrWallSnapEnabled && p.dockedToSurface
+                state.mrStepWallDocked = docked
+                if (p.userCustomized) userManuallyDraggedPanel = true
+                stepWallHaloBar?.enabled = docked && !state.isMrLayoutLocked
+                val yawRad = Math.toRadians(p.yawDegrees.toDouble()).toFloat()
+                stepRigRoot?.components?.get(TransformComponent::class.java)?.apply {
+                    setPosition(Vector3(p.x, p.y, p.z))
+                    setQuaternion(uprightYawQuat(yawRad))
+                    scaleVector = Vector3(state.mrStepScale, state.mrStepScale, state.mrStepScale)
+                }
             }
         }
-        state.mrSavedPoses["video"]?.let { p ->
-            state.mrVideoScale = p.scale.coerceIn(0.65f, 2.35f)
-            state.mrVideoWallDocked = p.dockedToSurface
-            videoWallHaloBar?.enabled = p.dockedToSurface
-            videoRigRoot?.components?.get(TransformComponent::class.java)?.apply {
-                setPosition(Vector3(p.x, p.y, p.z))
-                setEulerAngles(EulerAngles(0f, p.yawDegrees, 0f))
-                scaleVector = Vector3(state.mrVideoScale, state.mrVideoScale, state.mrVideoScale)
+        if (state.isMrWallSnapEnabled || state.mrSavedPoses["video"]?.dockedToSurface != true) {
+            state.mrSavedPoses["video"]?.let { p ->
+                state.mrVideoScale = p.scale.coerceIn(0.65f, 2.35f)
+                val docked = state.isMrWallSnapEnabled && p.dockedToSurface
+                state.mrVideoWallDocked = docked
+                if (p.userCustomized) userManuallyDraggedPanel = true
+                videoWallHaloBar?.enabled = docked && !state.isMrLayoutLocked
+                val yawRad = Math.toRadians(p.yawDegrees.toDouble()).toFloat()
+                videoRigRoot?.components?.get(TransformComponent::class.java)?.apply {
+                    setPosition(Vector3(p.x, p.y, p.z))
+                    setQuaternion(uprightYawQuat(yawRad))
+                    scaleVector = Vector3(state.mrVideoScale, state.mrVideoScale, state.mrVideoScale)
+                }
             }
         }
-        state.mrSavedPoses["dock"]?.let { p ->
-            dockRigRoot?.components?.get(TransformComponent::class.java)?.apply {
-                setPosition(Vector3(p.x, p.y, p.z))
-                setEulerAngles(EulerAngles(-14f, p.yawDegrees, 0f))
-            }
-        }
-        state.mrSavedPoses["ingredient"]?.let { p ->
-            ingredientRig.contactHaloRing?.enabled = p.dockedToSurface
-            ingredientRig.groupRoot.components[TransformComponent::class.java]?.apply {
-                setPosition(Vector3(p.x, p.y, p.z))
-                setEulerAngles(EulerAngles(0f, p.yawDegrees, 0f))
+        if (state.isMrWallSnapEnabled || state.mrSavedPoses["dock"]?.dockedToSurface != true) {
+            state.mrSavedPoses["dock"]?.let { p ->
+                val yawRad = Math.toRadians(p.yawDegrees.toDouble()).toFloat()
+                dockRigRoot?.components?.get(TransformComponent::class.java)?.apply {
+                    setPosition(Vector3(p.x, p.y, p.z))
+                    setQuaternion(uprightYawQuat(yawRad))
+                }
             }
         }
         clockRigs.forEachIndexed { idx, clock ->
             state.mrSavedPoses["clock_$idx"]?.let { p ->
-                clock.contactHaloRing?.enabled = p.dockedToSurface
+                if (p.userCustomized) manuallyMovedClocks[idx] = true
+                val yawRad = Math.toRadians(p.yawDegrees.toDouble()).toFloat()
                 clock.groupRoot.components[TransformComponent::class.java]?.apply {
                     setPosition(Vector3(p.x, p.y, p.z))
-                    setEulerAngles(EulerAngles(0f, p.yawDegrees, 0f))
+                    setQuaternion(uprightYawQuat(yawRad))
                 }
             }
         }
-        state.mrSurfaceSnapFeedback = "已恢复摆位"
+        state.mrSurfaceSnapFeedback = if (state.isMrWallSnapEnabled) "已恢复摆位" else "自由悬停"
     }
 
     fun applyVideoScale(scaleDelta: Float, state: CookingStateHolder) {
@@ -406,10 +432,22 @@ private class KitchenMrSceneOwner {
         videoRigRoot?.components?.get(TransformComponent::class.java)?.scaleVector = Vector3(next, next, next)
     }
 
+    fun currentViewerPoseInWorkspace(hmdData: HMDTrackingData?): Pair<Vec3, Vec3>? {
+        val wsRoot = workspaceAnchorRoot ?: return null
+        if (hmdData == null) return null
+        val hp = hmdData.hmdPose.position
+        if (hp.x == 0f && hp.y == 0f && hp.z == 0f) return null
+        val p = wsRoot.convertPositionFrom(hp, null).toVec3()
+        val r = wsRoot.convertRotationFrom(hmdData.hmdPose.rotation, null)
+        val f = r.rotateVector(Vector3(0f, 0f, -1f)).toVec3()
+        return p to f
+    }
+
     fun applySpatialDrag(
         hitEntity: Entity?,
         pixels: Offset3D,
         state: CookingStateHolder,
+        hmdData: HMDTrackingData?,
     ) {
         if (state.isMrLayoutLocked) return
         val converter = pixelDeltaToMetersConverter ?: return
@@ -422,102 +460,300 @@ private class KitchenMrSceneOwner {
         val rawY = pos.y + deltaMeters.y
         val rawZ = pos.z + deltaMeters.z
 
+        val viewer = currentViewerPoseInWorkspace(hmdData)?.first ?: Vec3(0f, 1.35f, 0f)
         val planeSnapshot = detectedPlanes.values.toList()
-        if (kind == "step" || kind == "video") {
+        if ((kind == "step" || kind == "video" || kind == "dock") && state.isMrWallSnapEnabled) {
+            userManuallyDraggedPanel = true
+            val freeFacingYawDeg = Math.toDegrees(
+                atan2((viewer.x - rawX).toDouble(), (viewer.z - rawZ).toDouble()),
+            ).toFloat()
             val snapped = PlaneSnapEngine.snapPanelToVerticalWall(
                 rawX = rawX,
                 rawY = rawY,
                 rawZ = rawZ,
-                defaultYawDegrees = transform.eulerAngles.yaw,
+                defaultYawDegrees = freeFacingYawDeg,
                 planes = planeSnapshot,
+                viewerX = viewer.x,
+                viewerZ = viewer.z,
             )
             transform.setPosition(Vector3(snapped.x, snapped.y, snapped.z))
+            transform.setQuaternion(uprightYawQuat(Math.toRadians(snapped.yawDegrees.toDouble()).toFloat()))
             val isDocked = snapped.snappedToPlaneUuid != null
+            if (isDocked) {
+                mountedWallUuid = snapped.snappedToPlaneUuid
+                detectedPlanes[snapped.snappedToPlaneUuid!!]?.let { mountedWallArea = it.areaSqMeters }
+            }
             if (kind == "step") {
                 state.mrStepWallDocked = isDocked
-                stepWallHaloBar?.enabled = isDocked
-            } else {
+                stepWallHaloBar?.enabled = isDocked && !state.isMrLayoutLocked
+            } else if (kind == "video") {
                 state.mrVideoWallDocked = isDocked
-                videoWallHaloBar?.enabled = isDocked
+                videoWallHaloBar?.enabled = isDocked && !state.isMrLayoutLocked
             }
-            if (isDocked) {
-                transform.setEulerAngles(EulerAngles(0f, snapped.yawDegrees, 0f))
-                state.mrSurfaceSnapFeedback = "已贴合墙面"
-            }
+            state.mrSurfaceSnapFeedback = if (isDocked) "已贴合墙面" else "自由悬空摆位"
             saveRigPose(
                 key = kind,
                 rig = rig,
-                scale = if (kind == "video") state.mrVideoScale else state.mrStepScale,
+                scale = when (kind) {
+                    "video" -> state.mrVideoScale
+                    "step" -> state.mrStepScale
+                    else -> 1.0f
+                },
                 docked = isDocked,
+                userCustomized = true,
                 state = state,
             )
-        } else if (kind.startsWith("clock_") || kind == "ingredient") {
-            val snapped = PlaneSnapEngine.snapBeaconToHorizontalCountertop(
-                rawX = rawX,
-                rawY = rawY,
-                rawZ = rawZ,
-                planes = planeSnapshot,
+            state.persistMrSavedPoses()
+        } else if (kind == "step" || kind == "video" || kind == "dock") {
+            // Pure free-floating 3D hover when wall-snap toggle is OFF
+            userManuallyDraggedPanel = true
+            val facingYawRad = atan2((viewer.x - rawX).toDouble(), (viewer.z - rawZ).toDouble()).toFloat()
+            transform.setPosition(Vector3(rawX, rawY, rawZ))
+            transform.setQuaternion(uprightYawQuat(facingYawRad))
+            if (kind == "step") {
+                state.mrStepWallDocked = false
+                stepWallHaloBar?.enabled = false
+            } else if (kind == "video") {
+                state.mrVideoWallDocked = false
+                videoWallHaloBar?.enabled = false
+            }
+            state.mrSurfaceSnapFeedback = "自由悬空摆位"
+            saveRigPose(
+                key = kind,
+                rig = rig,
+                scale = when (kind) {
+                    "video" -> state.mrVideoScale
+                    "step" -> state.mrStepScale
+                    else -> 1.0f
+                },
+                docked = false,
+                userCustomized = true,
+                state = state,
             )
-            transform.setPosition(Vector3(snapped.x, snapped.y, snapped.z))
-            val isDocked = snapped.snappedToPlaneUuid != null
-            if (kind == "ingredient") {
-                ingredientRig.contactHaloRing?.enabled = isDocked
-            } else {
-                val slot = kind.removePrefix("clock_").toIntOrNull()
-                if (slot != null && slot in clockRigs.indices) {
-                    clockRigs[slot].contactHaloRing?.enabled = isDocked
-                }
+            state.persistMrSavedPoses()
+        } else if (kind.startsWith("clock_")) {
+            val facingYawRad = atan2((viewer.x - rawX).toDouble(), (viewer.z - rawZ).toDouble()).toFloat()
+            transform.setPosition(Vector3(rawX, rawY, rawZ))
+            transform.setQuaternion(uprightYawQuat(facingYawRad))
+            val slot = kind.removePrefix("clock_").toIntOrNull()
+            if (slot != null && slot in clockRigs.indices) {
+                manuallyMovedClocks[slot] = true
             }
-            if (isDocked) {
-                transform.setEulerAngles(EulerAngles(0f, 0f, 0f))
-                state.mrSurfaceSnapFeedback = "已落座台面"
-            }
-            saveRigPose(kind, rig, 1.0f, isDocked, state)
+            state.mrSurfaceSnapFeedback = "自由摆位闹钟"
+            saveRigPose(kind, rig, 1.0f, docked = false, userCustomized = true, state = state)
+            state.persistMrSavedPoses()
         } else {
             transform.setPosition(Vector3(rawX, rawY, rawZ))
-            saveRigPose(kind, rig, 1.0f, false, state)
+            saveRigPose(kind, rig, 1.0f, false, userCustomized = true, state = state)
         }
     }
 
-    fun resetDefaultPoses(state: CookingStateHolder? = null) {
+    fun placePlumbVerticalInFrontOfViewer(
+        state: CookingStateHolder,
+        hmdData: HMDTrackingData?,
+        keepCustomClocks: Boolean = true,
+    ) {
+        val viewer = currentViewerPoseInWorkspace(hmdData)
+        val eye = viewer?.first ?: Vec3(0f, 1.35f, 0f)
+        val rawFwd = viewer?.second ?: Vec3(0f, 0f, -1f)
+        val flatFwd = Vec3(rawFwd.x, 0f, rawFwd.z).let {
+            if (it.length() > 1e-4f) it.normalized() else Vec3(0f, 0f, -1f)
+        }
+        val toUser = flatFwd * -1f
+        val right = (Vec3(0f, 1f, 0f) cross toUser).normalized()
+        val yawRad = atan2(toUser.x.toDouble(), toUser.z.toDouble()).toFloat()
+        val uprightQ = uprightYawQuat(yawRad)
+
+        val dist = 1.15f
+        val center = Vec3(eye.x, eye.y + 0.02f, eye.z) + flatFwd * dist
+
+        val stepScale = state.mrStepScale.coerceIn(0.70f, 1.85f)
         stepRigRoot?.components?.get(TransformComponent::class.java)?.apply {
-            setPosition(Vector3(-0.34f, 0.12f, 0.0f))
-            setEulerAngles(EulerAngles(0f, 10f, 0f))
+            val p = center - right * 0.34f
+            setPosition(Vector3(p.x, p.y, p.z))
+            setQuaternion(uprightQ)
+            scaleVector = Vector3(stepScale, stepScale, stepScale)
+        }
+        stepWallHaloBar?.enabled = false
+
+        val videoScale = state.mrVideoScale.coerceIn(0.65f, 2.35f)
+        videoRigRoot?.components?.get(TransformComponent::class.java)?.apply {
+            val p = center + right * 0.36f
+            setPosition(Vector3(p.x, p.y, p.z))
+            setQuaternion(uprightQ)
+            scaleVector = Vector3(videoScale, videoScale, videoScale)
+        }
+        videoWallHaloBar?.enabled = false
+
+        dockRigRoot?.components?.get(TransformComponent::class.java)?.apply {
+            val p = Vec3(center.x, center.y - 0.38f, center.z)
+            setPosition(Vector3(p.x, p.y, p.z))
+            setQuaternion(uprightQ)
+        }
+
+        clockRigs.forEachIndexed { idx, clock ->
+            if (keepCustomClocks && manuallyMovedClocks[idx]) return@forEachIndexed
+            clock.groupRoot.components[TransformComponent::class.java]?.apply {
+                val p = Vec3(center.x, center.y - 0.16f, center.z) +
+                    right * (0.36f + idx * 0.18f) + toUser * 0.10f
+                setPosition(Vector3(p.x, p.y, p.z))
+                setQuaternion(uprightQ)
+            }
+        }
+        state.mrStepWallDocked = false
+        state.mrVideoWallDocked = false
+    }
+
+    fun resetDefaultPoses(state: CookingStateHolder? = null) {
+        mountedWallUuid = null
+        mountedWallArea = 0f
+        userManuallyDraggedPanel = false
+        for (i in manuallyMovedClocks.indices) manuallyMovedClocks[i] = false
+        val uprightQ = uprightYawQuat(0f)
+
+        stepRigRoot?.components?.get(TransformComponent::class.java)?.apply {
+            setPosition(Vector3(-0.34f, 1.38f, -1.15f))
+            setQuaternion(uprightQ)
             val s = state?.mrStepScale ?: 1.00f
             scaleVector = Vector3(s, s, s)
         }
         stepWallHaloBar?.enabled = false
 
         videoRigRoot?.components?.get(TransformComponent::class.java)?.apply {
-            setPosition(Vector3(0.38f, 0.22f, -0.04f))
-            setEulerAngles(EulerAngles(0f, -12f, 0f))
+            setPosition(Vector3(0.36f, 1.38f, -1.15f))
+            setQuaternion(uprightQ)
             val s = state?.mrVideoScale ?: 1.10f
             scaleVector = Vector3(s, s, s)
         }
         videoWallHaloBar?.enabled = false
 
-        // 3D Physical Ingredient Bowl resting on the left countertop zone
-        ingredientRig.contactHaloRing?.enabled = false
-        ingredientRig.groupRoot.components[TransformComponent::class.java]?.apply {
-            setPosition(Vector3(-0.46f, -0.24f, 0.08f))
-            setEulerAngles(EulerAngles(0f, 12f, 0f))
-        }
-
-        // 3D Physical Spatial Kitchen Clocks resting on the right stove zone
         clockRigs.forEachIndexed { idx, clock ->
-            clock.contactHaloRing?.enabled = false
             clock.groupRoot.components[TransformComponent::class.java]?.apply {
-                setPosition(Vector3(0.32f + idx * 0.24f, -0.20f, 0.06f))
-                setEulerAngles(EulerAngles(0f, -8f, 0f))
+                setPosition(Vector3(0.36f + idx * 0.18f, 1.20f, -1.04f))
+                setQuaternion(uprightQ)
             }
         }
 
         dockRigRoot?.components?.get(TransformComponent::class.java)?.apply {
-            setPosition(Vector3(0.0f, -0.37f, 0.14f))
-            setEulerAngles(EulerAngles(-14f, 0f, 0f))
+            setPosition(Vector3(0.0f, 0.98f, -1.15f))
+            setQuaternion(uprightQ)
         }
         state?.mrStepWallDocked = false
         state?.mrVideoWallDocked = false
+    }
+
+    fun ingestPlaneAnchor(anchor: PlaneAnchor, state: CookingStateHolder): Boolean {
+        val wsRoot = workspaceAnchorRoot ?: return false
+        val uuidStr = anchor.anchorUUID.toString()
+        val anchorPos = wsRoot.convertPositionFrom(anchor.transform.position, null)
+        val rotQuat = wsRoot.convertRotationFrom(anchor.transform.rotation.toQuat(), null)
+        val basisX = rotQuat.rotateVector(Vector3(1f, 0f, 0f)).toVec3()
+        val basisY = rotQuat.rotateVector(Vector3(0f, 1f, 0f)).toVec3()
+        val basisZ = rotQuat.rotateVector(Vector3(0f, 0f, 1f)).toVec3()
+
+        val extracted = PlaneSnapEngine.extractPlaneFromAnchorData(
+            uuidString = uuidStr,
+            anchorPos = anchorPos.toVec3(),
+            basisX = basisX,
+            basisY = basisY,
+            basisZ = basisZ,
+            localVertices = anchor.vertices.map { it.toVec3() },
+            indices = anchor.indices,
+            boundingBoxWidth = anchor.boundingBoxSize.x,
+            boundingBoxHeight = anchor.boundingBoxSize.y,
+            isSystemVertical = anchor.planeOrientation == PlaneOrientation.VERTICAL,
+            isSystemHorizontalUp = anchor.planeOrientation == PlaneOrientation.HORIZONTAL_UPWARD,
+            semanticLabel = anchor.semantics.toString(),
+        )
+        detectedPlanes[uuidStr] = extracted
+        state.mrDetectedPlaneCount = detectedPlanes.size
+        return true
+    }
+
+    private fun applyWallMountLayout(
+        layout: com.pico.cookassistant.mr.KitchenWallMountLayout,
+        state: CookingStateHolder,
+    ) {
+        mountedWallUuid = layout.wallUuid
+        mountedWallArea = layout.wallArea
+        mountedLateralOffset = layout.lateralOffsetOnWall
+        mountedOffsetY = layout.mountOffsetYFromWallCenter
+
+        state.mrStepScale = layout.stepPose.scale
+        state.mrVideoScale = layout.videoPose.scale
+        state.mrStepWallDocked = true
+        state.mrVideoWallDocked = true
+
+        stepRigRoot?.components?.get(TransformComponent::class.java)?.apply {
+            setPosition(Vector3(layout.stepPose.position.x, layout.stepPose.position.y, layout.stepPose.position.z))
+            setQuaternion(uprightYawQuat(layout.stepPose.yawRadians))
+            scaleVector = Vector3(layout.stepPose.scale, layout.stepPose.scale, layout.stepPose.scale)
+        }
+        stepWallHaloBar?.enabled = !state.isMrLayoutLocked
+
+        videoRigRoot?.components?.get(TransformComponent::class.java)?.apply {
+            setPosition(Vector3(layout.videoPose.position.x, layout.videoPose.position.y, layout.videoPose.position.z))
+            setQuaternion(uprightYawQuat(layout.videoPose.yawRadians))
+            scaleVector = Vector3(layout.videoPose.scale, layout.videoPose.scale, layout.videoPose.scale)
+        }
+        videoWallHaloBar?.enabled = !state.isMrLayoutLocked
+
+        dockRigRoot?.components?.get(TransformComponent::class.java)?.apply {
+            setPosition(Vector3(layout.dockPose.position.x, layout.dockPose.position.y, layout.dockPose.position.z))
+            setQuaternion(uprightYawQuat(layout.dockPose.yawRadians))
+        }
+
+        clockRigs.forEachIndexed { idx, clock ->
+            // Never overwrite clocks that the user intentionally placed beside their pots!
+            if (manuallyMovedClocks[idx]) return@forEachIndexed
+            val pose = layout.clockPoses.getOrNull(idx)
+            if (pose != null) {
+                clock.groupRoot.components[TransformComponent::class.java]?.apply {
+                    setPosition(Vector3(pose.position.x, pose.position.y, pose.position.z))
+                    setQuaternion(uprightYawQuat(pose.yawRadians))
+                }
+            }
+        }
+
+        state.mrSurfaceSnapFeedback = "已固定前方墙面"
+        saveAllPoses(state)
+    }
+
+    fun mountWorkspaceToFrontWall(
+        state: CookingStateHolder,
+        hmdData: HMDTrackingData?,
+    ): Boolean {
+        val viewer = currentViewerPoseInWorkspace(hmdData) ?: return false
+        val layout = PlaneSnapEngine.computeKitchenWallMountLayout(
+            viewerPos = viewer.first,
+            viewerForward = viewer.second,
+            planes = detectedPlanes.values.toList(),
+            maxClockSlots = MAX_MR_CLOCK_SLOTS,
+        ) ?: return false
+
+        applyWallMountLayout(layout, state)
+        return true
+    }
+
+    fun refreshLatchedWallMount(
+        state: CookingStateHolder,
+        hmdData: HMDTrackingData?,
+    ): Boolean {
+        val wallId = mountedWallUuid ?: return false
+        val wall = detectedPlanes[wallId] ?: return false
+        val viewerPos = currentViewerPoseInWorkspace(hmdData)?.first ?: Vec3(0f, 1.35f, 0f)
+        val layout = PlaneSnapEngine.reprojectMountedWallLayout(
+            wall = wall,
+            viewerPos = viewerPos,
+            lateralOffsetOnWall = mountedLateralOffset,
+            mountOffsetYFromWallCenter = mountedOffsetY,
+            stepScale = state.mrStepScale,
+            videoScale = state.mrVideoScale,
+            planes = detectedPlanes.values.toList(),
+            maxClockSlots = MAX_MR_CLOCK_SLOTS,
+        )
+        applyWallMountLayout(layout, state)
+        return true
     }
 
     fun updatePalmHudTransform(palmHud: PalmHudTransform) {
@@ -563,17 +799,17 @@ private class KitchenMrSceneOwner {
         handTrackingRoot = null
         palmHudRigRoot = null
         gestureFeedbackRigRoot = null
+        stepGrabBarEntity = null
+        videoGrabBarEntity = null
         pixelDeltaToMetersConverter = null
     }
 }
 
 /**
  * Full-Space MR Kitchen Stage (`StageStyle.Mixed` + `UpperLimbRenderMode.Visible`):
- * - Tangible 3D spatial kitchen objects instead of walls of text:
- *   1) Animated 3D Spatial Kitchen Clocks (real ticking 3D hands + shaking twin bells on alarm!)
- *   2) Tactile 3D Ceramic Ingredient Prep Bowl (tap/drag on countertop to view & tick ingredients!)
- *   3) 3D Heat Flame Ring pulsing with current step's fire intensity
- * - Single-body PICO OS 6 translucent optical glass panels + eye-gaze bottom-right corner pinch resize
+ * - High-contrast optical scrim panels that remain crisp against bright kitchen daylight
+ * - Forward-wall latching without rear-wall hijacking
+ * - Fixed physical 3D clock slot bindings + dynamic collider positioning (zero button occlusion)
  */
 @Composable
 fun KitchenMRStage() {
@@ -593,11 +829,32 @@ fun KitchenMRStage() {
     var gesturePrimingState by remember { mutableStateOf(GesturePrimingState()) }
     var gestureConfirmBanner by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var gesturePermissionRequestToken by remember { mutableIntStateOf(0) }
+    var hmdReady by remember { mutableStateOf(false) }
+    var planeUpdateVersion by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(gestureConfirmBanner) {
         if (gestureConfirmBanner != null) {
-            delay(1450L)
+            delay(1500L)
             gestureConfirmBanner = null
+        }
+    }
+
+    DisposableEffect(Unit) {
+        val hmdListener = DataProvider.DataListener<HMDTrackingData> { data ->
+            latestHmdRef.set(data)
+            val hp = data.hmdPose.position
+            if (!hmdReady && (hp.x != 0f || hp.y != 0f || hp.z != 0f)) {
+                hmdReady = true
+            }
+        }
+        runCatching {
+            hmdTrackingProvider.addListener(hmdListener)
+            hmdTrackingProvider.start()
+        }
+        onDispose {
+            runCatching { hmdTrackingProvider.removeListener(hmdListener) }
+            runCatching { hmdTrackingProvider.stop() }
+            latestHmdRef.set(null)
         }
     }
 
@@ -622,22 +879,14 @@ fun KitchenMRStage() {
             onDispose { }
         } else {
             val handListener = DataProvider.DataListener<HandTrackingData> { data -> latestHandRef.set(data) }
-            val hmdListener = DataProvider.DataListener<HMDTrackingData> { data -> latestHmdRef.set(data) }
             runCatching {
                 handTrackingProvider.addListener(handListener)
                 handTrackingProvider.start()
             }
-            runCatching {
-                hmdTrackingProvider.addListener(hmdListener)
-                hmdTrackingProvider.start()
-            }
             onDispose {
                 runCatching { handTrackingProvider.removeListener(handListener) }
                 runCatching { handTrackingProvider.stop() }
-                runCatching { hmdTrackingProvider.removeListener(hmdListener) }
-                runCatching { hmdTrackingProvider.stop() }
                 latestHandRef.set(null)
-                latestHmdRef.set(null)
                 gestureEngine.reset()
                 owner.palmHudRigRoot?.enabled = false
                 gesturePrimingState = GesturePrimingState()
@@ -689,6 +938,9 @@ fun KitchenMRStage() {
                 )
 
                 owner.updatePalmHudTransform(frame.palmHud)
+                if (frame.palmHud.visible && state.isMrGestureGuideVisible) {
+                    state.dismissMrGestureGuide()
+                }
 
                 val prevPriming = gesturePrimingState
                 if (
@@ -700,6 +952,7 @@ fun KitchenMRStage() {
 
                 when (val action = frame.action) {
                     is HandGestureAction.NextStep -> {
+                        state.dismissMrGestureGuide()
                         val recipe = state.activeGuideRecipe
                         if (recipe != null && state.activeGuideStepIndex < recipe.steps.lastIndex) {
                             state.moveGuideStep(+1)
@@ -711,6 +964,7 @@ fun KitchenMRStage() {
                         }
                     }
                     is HandGestureAction.PrevStep -> {
+                        state.dismissMrGestureGuide()
                         val recipe = state.activeGuideRecipe
                         if (recipe != null && state.activeGuideStepIndex > 0) {
                             state.moveGuideStep(-1)
@@ -722,6 +976,7 @@ fun KitchenMRStage() {
                         }
                     }
                     is HandGestureAction.SilenceAlarm -> {
+                        state.dismissMrGestureGuide()
                         if (state.silenceAnyRingingAlarm(action.timerId)) {
                             runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateSuccess) }
                             gestureConfirmBanner = "${action.sourceLabel} · 闹钟已停" to true
@@ -736,51 +991,137 @@ fun KitchenMRStage() {
 
     LaunchedEffect(Unit) {
         state.isInMrStage = true
+        if (state.mrSavedPoses.values.none { it.dockedToSurface || it.userCustomized }) {
+            state.mrSavedPoses.clear()
+        }
         runCatching { navigator.minimizeWindowContainer(MAIN_WINDOW_CONTAINER_ID) }
     }
 
-    LaunchedEffect(state.isMrLayoutLocked) {
-        if (!state.isMrLayoutLocked) {
-            runCatching { PlaneTrackingManager.start() }
-        } else {
-            runCatching { PlaneTrackingManager.stop() }
+    LaunchedEffect(hmdReady) {
+        val staleDockedWhenOff = !state.isMrWallSnapEnabled && state.mrSavedPoses["step"]?.dockedToSurface == true
+        if (hmdReady &&
+            owner.mountedWallUuid == null &&
+            !owner.userManuallyDraggedPanel &&
+            (state.mrSavedPoses.isEmpty() || staleDockedWhenOff)
+        ) {
+            owner.placePlumbVerticalInFrontOfViewer(state, latestHmdRef.get())
         }
     }
 
-    LaunchedEffect(owner) {
-        runCatching {
-            PlaneTrackingManager.subscribeAnchorUpdate { update ->
-                if (PlaneTrackingManager.state != TrackingState.RUNNING) return@subscribeAnchorUpdate
-                val pRoot = owner.planeRefRoot ?: return@subscribeAnchorUpdate
-                val anchor = update.anchor
-                val uuidStr = anchor.anchorUUID.toString()
-
-                when (update.event) {
-                    AnchorUpdate.Event.ADDED, AnchorUpdate.Event.UPDATED -> {
-                        val pos = pRoot.convertPositionFrom(anchor.transform.position, null)
-                        val rotQuat = pRoot.convertRotationFrom(anchor.transform.rotation.toQuat(), null)
-                        val normal = computePlaneNormal(anchor.planeOrientation, rotQuat)
-                        owner.detectedPlanes[uuidStr] = DetectedKitchenPlane(
-                            uuidString = uuidStr,
-                            centerX = pos.x,
-                            centerY = pos.y,
-                            centerZ = pos.z,
-                            normalX = normal.x,
-                            normalY = normal.y,
-                            normalZ = normal.z,
-                            extentWidth = anchor.boundingBoxSize.x,
-                            extentDepth = anchor.boundingBoxSize.y,
-                            semanticLabel = anchor.semantics.toString(),
-                        )
-                        state.mrDetectedPlaneCount = owner.detectedPlanes.size
+    LaunchedEffect(owner, state.isMrWallSnapEnabled, state.isMrLayoutLocked) {
+        val allowWallSnap = state.isMrWallSnapEnabled && !state.isMrLayoutLocked
+        owner.stepWallHaloBar?.enabled = state.mrStepWallDocked && allowWallSnap
+        owner.videoWallHaloBar?.enabled = state.mrVideoWallDocked && allowWallSnap
+        if (!allowWallSnap) {
+            runCatching { PlaneTrackingManager.stop() }
+            return@LaunchedEffect
+        }
+        delay(160L)
+        val collectorJob = launch {
+            runCatching {
+                PlaneTrackingManager.anchorUpdates().collect { update ->
+                    val anchor = update.anchor
+                    when (update.event) {
+                        AnchorUpdate.Event.ADDED,
+                        AnchorUpdate.Event.UPDATED,
+                        AnchorUpdate.Event.LOADED -> {
+                            if (owner.ingestPlaneAnchor(anchor, state)) {
+                                planeUpdateVersion++
+                            }
+                        }
+                        AnchorUpdate.Event.REMOVED -> {
+                            val removedId = anchor.anchorUUID.toString()
+                            owner.detectedPlanes.remove(removedId)
+                            if (owner.mountedWallUuid == removedId) {
+                                owner.mountedWallUuid = null
+                                owner.mountedWallArea = 0f
+                            }
+                            state.mrDetectedPlaneCount = owner.detectedPlanes.size
+                        }
+                        else -> Unit
                     }
-                    AnchorUpdate.Event.REMOVED -> {
-                        owner.detectedPlanes.remove(uuidStr)
-                        state.mrDetectedPlaneCount = owner.detectedPlanes.size
-                    }
-                    else -> Unit
                 }
             }
+        }
+        runCatching { PlaneTrackingManager.start() }
+        repeat(8) {
+            if (PlaneTrackingManager.state == TrackingState.RUNNING) return@repeat
+            delay(150L)
+        }
+        if (PlaneTrackingManager.state == TrackingState.RUNNING) {
+            val loaded = runCatching { PlaneTrackingManager.loadAllAnchors() }.getOrNull()
+            if (!loaded.isNullOrEmpty()) {
+                loaded.forEach { owner.ingestPlaneAnchor(it, state) }
+                planeUpdateVersion++
+            }
+        }
+        collectorJob.join()
+    }
+
+    // Auto-mount ONLY when Wall-Snap toggle is ON
+    LaunchedEffect(planeUpdateVersion, hmdReady, state.isMrWallSnapEnabled) {
+        if (!state.isMrWallSnapEnabled || !hmdReady || state.isMrLayoutLocked || owner.userManuallyDraggedPanel) {
+            return@LaunchedEffect
+        }
+        if (owner.detectedPlanes.isEmpty()) return@LaunchedEffect
+        val hmd = latestHmdRef.get()
+        if (owner.mountedWallUuid == null) {
+            if (owner.mountWorkspaceToFrontWall(state = state, hmdData = hmd)) {
+                runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateSuccess) }
+                gestureConfirmBanner = "已开启自动挂墙 · 已贴合前方墙面" to true
+            }
+        } else {
+            owner.refreshLatchedWallMount(state, hmd)
+        }
+    }
+
+    val handleToggleWallSnap: () -> Unit = {
+        val enableWallSnap = !state.isMrWallSnapEnabled
+        state.isMrWallSnapEnabled = enableWallSnap
+        if (enableWallSnap) {
+            state.isMrLayoutLocked = false
+            owner.userManuallyDraggedPanel = false
+            owner.mountedWallUuid = null
+            owner.mountedWallArea = 0f
+            if (owner.mountWorkspaceToFrontWall(state, latestHmdRef.get())) {
+                state.persistMrSavedPoses()
+                runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateSuccess) }
+                gestureConfirmBanner = "已开启自动挂墙 · 已贴合前方墙面" to true
+            } else {
+                runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateOn) }
+                gestureConfirmBanner = "已开启自动挂墙 · 正在识别墙面…" to true
+            }
+        } else {
+            owner.mountedWallUuid = null
+            owner.mountedWallArea = 0f
+            owner.userManuallyDraggedPanel = true
+            state.mrStepWallDocked = false
+            state.mrVideoWallDocked = false
+            owner.stepWallHaloBar?.enabled = false
+            owner.videoWallHaloBar?.enabled = false
+            owner.placePlumbVerticalInFrontOfViewer(state, latestHmdRef.get(), keepCustomClocks = true)
+            owner.saveAllPoses(state)
+            state.persistMrSavedPoses()
+            runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateOff) }
+            gestureConfirmBanner = "已关闭挂墙 · 自由移动悬停" to true
+        }
+    }
+
+    LaunchedEffect(state.mrSummonPanelsToken) {
+        if (state.mrSummonPanelsToken > 0) {
+            state.isMrWallSnapEnabled = false
+            owner.mountedWallUuid = null
+            owner.mountedWallArea = 0f
+            owner.userManuallyDraggedPanel = true
+            state.mrStepWallDocked = false
+            state.mrVideoWallDocked = false
+            owner.stepWallHaloBar?.enabled = false
+            owner.videoWallHaloBar?.enabled = false
+            owner.placePlumbVerticalInFrontOfViewer(state, latestHmdRef.get(), keepCustomClocks = true)
+            owner.saveAllPoses(state)
+            state.persistMrSavedPoses()
+            runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
+            gestureConfirmBanner = "已将烹饪面板召回眼前" to true
         }
     }
 
@@ -789,7 +1130,11 @@ fun KitchenMRStage() {
             state.mrSavedPoses.clear()
             state.mrVideoScale = 1.10f
             state.mrStepScale = 1.00f
-            owner.resetDefaultPoses(state)
+            owner.mountedWallUuid = null
+            owner.mountedWallArea = 0f
+            owner.userManuallyDraggedPanel = false
+            owner.placePlumbVerticalInFrontOfViewer(state, latestHmdRef.get(), keepCustomClocks = false)
+            state.persistMrSavedPoses()
             state.mrSurfaceSnapFeedback = "已重置摆位"
         }
     }
@@ -804,25 +1149,24 @@ fun KitchenMRStage() {
         owner.stepRigRoot?.components?.get(TransformComponent::class.java)?.scaleVector = Vector3(s, s, s)
     }
 
-    // Sync 3D Ingredient Bowl visibility, lazy-load studio GLB, and toggle floating card
-    LaunchedEffect(state.isMrIngredientBowlVisible, state.isMrIngredientCardExpanded) {
-        owner.ingredientRig.groupRoot.enabled = state.isMrIngredientBowlVisible
-        owner.ingredientRig.cardEntity?.enabled = state.isMrIngredientBowlVisible && state.isMrIngredientCardExpanded
-        if (state.isMrIngredientBowlVisible && owner.ingredientRig.loadedModelEntity == null) {
-            loadIngredientBowlGlb(owner.ingredientRig)
+    // Fixed physical 3D clock slot bindings: slot index NEVER shifts when another slot's timer is removed
+    val slotTimers: List<KitchenTimerItem?> = remember(
+        state.mrClockSlotTimerIds.toList(),
+        state.activeTimers.toList(),
+    ) {
+        List(MAX_MR_CLOCK_SLOTS) { slot ->
+            val boundId = state.mrClockSlotTimerIds.getOrNull(slot)
+            boundId?.let { id -> state.activeTimers.firstOrNull { it.id == id } }
         }
     }
-
-    val displayedTimers: List<KitchenTimerItem?> = remember(state.activeTimers.size, state.activeTimers.toList()) {
-        val active = state.activeTimers.take(MAX_MR_CLOCK_SLOTS)
-        List(MAX_MR_CLOCK_SLOTS) { slot -> active.getOrNull(slot) }
+    val firstIdleClockSlot = remember(slotTimers) {
+        slotTimers.indexOfFirst { it == null }
     }
 
-    // Bind studio 3D Minimalist Kitchen Timer Clocks to active timers
-    LaunchedEffect(displayedTimers) {
-        displayedTimers.forEachIndexed { slot, timer ->
+    LaunchedEffect(slotTimers, firstIdleClockSlot) {
+        slotTimers.forEachIndexed { slot, timer ->
             val rig = owner.clockRigs[slot]
-            val showSlot = timer != null || (slot == 0 && state.activeTimers.isEmpty())
+            val showSlot = timer != null || slot == firstIdleClockSlot
             rig.groupRoot.enabled = showSlot
 
             val prevId = rig.boundTimerId
@@ -834,42 +1178,6 @@ fun KitchenMRStage() {
                 state.bindBeaconEntityForAudio(timer.id, rig.groupRoot)
                 rig.boundTimerId = timer.id
             }
-
-            if (showSlot) {
-                if (rig.loadedModelEntity == null) {
-                    loadClockTimerGlb(rig)
-                }
-                val targetMode = when {
-                    timer == null -> ClockVisualMode.IDLE
-                    timer.isRinging || timer.status == TimerRiskStatus.OVERTIME -> ClockVisualMode.RINGING
-                    timer.isWarningSoon -> ClockVisualMode.WARNING
-                    timer.status == TimerRiskStatus.RUNNING -> ClockVisualMode.RUNNING
-                    else -> ClockVisualMode.IDLE
-                }
-                if (rig.loadedMode != targetMode) {
-                    updateClockStatusRing(rig, targetMode)
-                }
-            }
-        }
-    }
-
-    // Refined natural animation: models stay physically grounded & steady, gently vibrating ONLY on alarm!
-    LaunchedEffect(owner) {
-        var elapsedSec = 0f
-        while (isActive) {
-            elapsedSec += 0.033f
-            owner.clockRigs.forEach { rig ->
-                if (rig.groupRoot.selfEnabled) {
-                    val rollDeg = if (rig.loadedMode == ClockVisualMode.RINGING) {
-                        sin(elapsedSec * 36f) * 6.5f
-                    } else {
-                        0f
-                    }
-                    rig.modelPivot.components[TransformComponent::class.java]
-                        ?.setEulerAngles(EulerAngles(0f, 84f, rollDeg))
-                }
-            }
-            delay(33L)
         }
     }
 
@@ -879,7 +1187,12 @@ fun KitchenMRStage() {
 
     DisposableEffect(owner) {
         onDispose {
-            owner.saveAllPoses(state)
+            if (state.mrStepWallDocked || state.mrVideoWallDocked ||
+                owner.userManuallyDraggedPanel || owner.manuallyMovedClocks.any { it }
+            ) {
+                owner.saveAllPoses(state)
+                state.persistMrSavedPoses()
+            }
             runCatching { navigator.restoreWindowContainer(MAIN_WINDOW_CONTAINER_ID) }
             state.isInMrStage = false
             runCatching { PlaneTrackingManager.stop() }
@@ -887,22 +1200,21 @@ fun KitchenMRStage() {
         }
     }
 
-    val holoStepPanelSize = panelSize(442.dp, Dp.Unspecified)
-    val floatingVideoPanelSize = panelSize(492.dp, Dp.Unspecified)
-    val ingredientBowlCardSize = panelSize(308.dp, Dp.Unspecified)
+    val holoStepPanelSize = panelSize(468.dp, Dp.Unspecified)
+    val floatingVideoPanelSize = panelSize(480.dp, Dp.Unspecified)
     val clockDialCardSize = panelSize(Dp.Unspecified, Dp.Unspecified)
-    val controlDockPanelSize = panelSize(508.dp, Dp.Unspecified)
-    val palmHudPanelSize = panelSize(268.dp, Dp.Unspecified)
-    val gestureFeedbackPanelSize = panelSize(244.dp, Dp.Unspecified)
+    val controlDockPanelSize = panelSize(472.dp, Dp.Unspecified)
+    val palmHudPanelSize = panelSize(296.dp, Dp.Unspecified)
+    val gestureFeedbackPanelSize = panelSize(320.dp, Dp.Unspecified)
 
     val stepGlassStyle = AttachmentPanelStyle(
         backgroundMaterial = Material.Regular,
-        cornerRadius = 28.dp,
+        cornerRadius = KitchenRadii.Panel,
         highlight = MaterialHighlight.Visible,
     )
     val videoGlassStyle = AttachmentPanelStyle(
         backgroundMaterial = Material.Regular,
-        cornerRadius = 26.dp,
+        cornerRadius = 24.dp,
         highlight = MaterialHighlight.Visible,
     )
     val objCardGlassStyle = AttachmentPanelStyle(
@@ -915,9 +1227,15 @@ fun KitchenMRStage() {
     )
     val dockGlassStyle = AttachmentPanelStyle(
         backgroundMaterial = Material.Regular,
-        cornerRadius = 999.dp,
+        cornerRadius = KitchenRadii.Pill,
         highlight = MaterialHighlight.Visible,
     )
+
+    val onExitMrAction: () -> Unit = {
+        runCatching { navigator.restoreWindowContainer(MAIN_WINDOW_CONTAINER_ID) }
+        state.isInMrStage = false
+        scope.launch(Dispatchers.Default) { navigator.closeStage() }
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Transparent)) {
         SpatialView(
@@ -929,7 +1247,7 @@ fun KitchenMRStage() {
                         context = context,
                         targetedToEntity = TargetEntity.any { owner.findDraggableRig(it) != null },
                     ) { event ->
-                        owner.applySpatialDrag(event.targetEntity, event.dragAmount, state)
+                        owner.applySpatialDrag(event.targetEntity, event.dragAmount, state, latestHmdRef.get())
                     }
                 }
                 .pointerInput(context, owner) {
@@ -938,22 +1256,6 @@ fun KitchenMRStage() {
                         targetedToEntity = TargetEntity.any { owner.isVideoRigEntity(it) },
                     ) { event ->
                         owner.applyVideoScale(event.scaleValue, state)
-                    }
-                }
-                .pointerInput(context, owner) {
-                    detectSpatialTapGesture(
-                        context = context,
-                        targetedToEntity = TargetEntity.any {
-                            owner.isIngredientBowlEntity(it) || owner.findClockSlot(it) != null
-                        },
-                    ) { event ->
-                        if (owner.isIngredientBowlEntity(event.targetEntity)) {
-                            state.isMrIngredientCardExpanded = !state.isMrIngredientCardExpanded
-                        } else {
-                            owner.findClockSlot(event.targetEntity)?.let { slot ->
-                                state.toggleMrClockExpanded(slot)
-                            }
-                        }
                     }
                 },
             attachments = {
@@ -965,6 +1267,8 @@ fun KitchenMRStage() {
                 ) {
                     MrHoloStepPanelContent(
                         state = state,
+                        onHeightMeasuredPx = { h -> owner.updatePanelGrabOffset("step", h) },
+                        onExitMr = onExitMrAction,
                         onCornerResizeDrag = { dScale ->
                             owner.applyCornerScaleDelta("step", dScale, state)
                         },
@@ -979,19 +1283,11 @@ fun KitchenMRStage() {
                 ) {
                     MrFloatingVideoPanelContent(
                         state = state,
+                        onHeightMeasuredPx = { h -> owner.updatePanelGrabOffset("video", h) },
                         onCornerResizeDrag = { dScale ->
                             owner.applyCornerScaleDelta("video", dScale, state)
                         },
                     )
-                }
-
-                AttachmentPanel(
-                    id = PANEL_ID_INGREDIENT_BOWL,
-                    size = ingredientBowlCardSize,
-                    alignment = AttachmentPanelComponent.Alignment.CENTER,
-                    style = objCardGlassStyle,
-                ) {
-                    MrIngredientBowlCard(state = state)
                 }
 
                 for (slot in 0 until MAX_MR_CLOCK_SLOTS) {
@@ -1001,11 +1297,12 @@ fun KitchenMRStage() {
                         alignment = AttachmentPanelComponent.Alignment.CENTER,
                         style = clockAutoGlassStyle,
                     ) {
-                        val timer = state.activeTimers.getOrNull(slot)
+                        val timer = slotTimers.getOrNull(slot)
                         MrClockDialCard(
                             slotIndex = slot,
                             timer = timer,
                             isExpanded = slot in state.mrExpandedClockSlots,
+                            onHeightMeasuredPx = { h -> owner.updateClockGrabOffset(slot, h) },
                             onToggleExpand = { state.toggleMrClockExpanded(slot) },
                             state = state,
                         )
@@ -1021,11 +1318,8 @@ fun KitchenMRStage() {
                     MrControlDockContent(
                         state = state,
                         onRequestGesturePermission = { gesturePermissionRequestToken++ },
-                        onExitMr = {
-                            runCatching { navigator.restoreWindowContainer(MAIN_WINDOW_CONTAINER_ID) }
-                            state.isInMrStage = false
-                            scope.launch(Dispatchers.Default) { navigator.closeStage() }
-                        },
+                        onToggleWallSnap = handleToggleWallSnap,
+                        onExitMr = onExitMrAction,
                     )
                 }
 
@@ -1074,29 +1368,22 @@ fun KitchenMRStage() {
                 content.addEntity(refRoot)
 
                 val workspaceRoot = Entity().apply {
-                    setName("KitchenWorkspaceRoot")
-                    val camAnchor = AnchorComponent(
-                        AnchorTarget.createCameraTarget(),
-                        AnchorComponent.TrackingMode.ONCE,
-                    ).apply {
-                        positionOffset = Vector3(0f, -0.02f, -1.05f)
-                    }
-                    components[AnchorComponent::class.java] = camAnchor
+                    setName("KitchenStageWorldRoot")
                 }
                 owner.workspaceAnchorRoot = workspaceRoot
                 content.addEntity(workspaceRoot)
 
-                // 1. Clean Step Panel (removed distracting floating heat orb!)
+                // 1. Focal Step + Ingredients + Safety Panel
                 val stepRig = Entity().apply { setName("HoloStepRig") }
                 owner.stepRigRoot = stepRig
                 attachments.entity(PANEL_ID_HOLO_STEP)?.let { panel -> stepRig.addChild(panel) }
-                stepRig.addChild(
-                    createOpticalCrystalGrabBar(
-                        barWidthMeters = 0.26f,
-                        localOffset = Vector3(0f, -0.26f, 0.016f),
-                    ),
+                val stepGrab = createOpticalCrystalGrabBar(
+                    barWidthMeters = 0.24f,
+                    localOffset = Vector3(0f, -0.32f, 0.008f),
                 )
-                val stepWallHalo = createWallDockLightRail(widthMeters = 0.32f, localOffset = Vector3(0f, 0.25f, -0.012f))
+                owner.stepGrabBarEntity = stepGrab
+                stepRig.addChild(stepGrab)
+                val stepWallHalo = createWallDockLightRail(widthMeters = 0.30f, localOffset = Vector3(0f, 0.30f, -0.010f))
                 owner.stepWallHaloBar = stepWallHalo
                 stepRig.addChild(stepWallHalo)
                 workspaceRoot.addChild(stepRig)
@@ -1105,68 +1392,47 @@ fun KitchenMRStage() {
                 val videoRig = Entity().apply { setName("FloatingVideoRig") }
                 owner.videoRigRoot = videoRig
                 attachments.entity(PANEL_ID_FLOATING_VIDEO)?.let { panel -> videoRig.addChild(panel) }
-                videoRig.addChild(
-                    createOpticalCrystalGrabBar(
-                        barWidthMeters = 0.28f,
-                        localOffset = Vector3(0f, -0.205f, 0.016f),
-                    ),
+                val videoGrab = createOpticalCrystalGrabBar(
+                    barWidthMeters = 0.26f,
+                    localOffset = Vector3(0f, -0.25f, 0.008f),
                 )
-                val videoWallHalo = createWallDockLightRail(widthMeters = 0.36f, localOffset = Vector3(0f, 0.185f, -0.012f))
+                owner.videoGrabBarEntity = videoGrab
+                videoRig.addChild(videoGrab)
+                val videoWallHalo = createWallDockLightRail(widthMeters = 0.34f, localOffset = Vector3(0f, 0.23f, -0.010f))
                 owner.videoWallHaloBar = videoWallHalo
                 videoRig.addChild(videoWallHalo)
                 workspaceRoot.addChild(videoRig)
 
-                // 3. Studio-Sculpted 3D Japanese Ceramic Prep Bowl + Floating Icon Checklist
-                val ingRig = owner.ingredientRig
-                ingRig.modelPivot.components[TransformComponent::class.java]?.apply {
-                    setEulerAngles(EulerAngles(0f, 18f, 0f))
-                }
-                ingRig.groupRoot.addChild(ingRig.modelPivot)
-                val bowlHalo = createCountertopContactHaloRing(outerRadius = 0.088f, yOffset = -0.048f)
-                ingRig.contactHaloRing = bowlHalo
-                ingRig.groupRoot.addChild(bowlHalo)
-                attachEnlargedPinchCollider(ingRig.groupRoot, Vector3(0.18f, 0.14f, 0.18f))
-                attachments.entity(PANEL_ID_INGREDIENT_BOWL)?.let { cardEntity ->
-                    cardEntity.components[TransformComponent::class.java]
-                        ?.setPosition(Vector3(0f, 0.165f, 0f))
-                    ingRig.cardEntity = cardEntity
-                    ingRig.groupRoot.addChild(cardEntity)
-                }
-                ingRig.groupRoot.enabled = state.isMrIngredientBowlVisible
-                workspaceRoot.addChild(ingRig.groupRoot)
-
-                // 4. Studio-Sculpted 3D Minimalist Aluminum Kitchen Timer Clocks
+                // 3. Expandable 2D Spatial Clock Icons with compact bottom grab handle
                 owner.clockRigs.forEachIndexed { slot, clockRig ->
-                    clockRig.modelPivot.components[TransformComponent::class.java]?.apply {
-                        setEulerAngles(EulerAngles(0f, 84f, 0f))
-                    }
-                    clockRig.groupRoot.addChild(clockRig.modelPivot)
-                    val contactRing = createCountertopContactHaloRing(outerRadius = 0.076f, yOffset = -0.068f)
-                    clockRig.contactHaloRing = contactRing
-                    clockRig.groupRoot.addChild(contactRing)
-                    attachEnlargedPinchCollider(clockRig.groupRoot, Vector3(0.16f, 0.18f, 0.14f))
                     attachments.entity("mr-clock-card-$slot")?.let { cardEntity ->
                         cardEntity.components[TransformComponent::class.java]
-                            ?.setPosition(Vector3(0f, 0.145f, 0f))
+                            ?.setPosition(Vector3(0f, 0f, 0f))
                         clockRig.groupRoot.addChild(cardEntity)
                     }
+                    val clockGrab = createOpticalCrystalGrabBar(
+                        barWidthMeters = 0.085f,
+                        localOffset = Vector3(0f, -0.075f, 0.008f),
+                    )
+                    clockRig.grabBarEntity = clockGrab
+                    clockRig.groupRoot.addChild(clockGrab)
                     clockRig.groupRoot.enabled = (slot == 0)
                     workspaceRoot.addChild(clockRig.groupRoot)
                 }
 
-                // 5. Sleek Icon-First MR Control Dock
+                // 4. MR Control Dock
                 val dockRig = Entity().apply { setName("ControlDockRig") }
                 owner.dockRigRoot = dockRig
                 attachments.entity(PANEL_ID_CONTROL_DOCK)?.let { panel -> dockRig.addChild(panel) }
                 dockRig.addChild(
                     createOpticalCrystalGrabBar(
-                        barWidthMeters = 0.24f,
-                        localOffset = Vector3(0f, -0.072f, 0.016f),
+                        barWidthMeters = 0.22f,
+                        localOffset = Vector3(0f, -0.074f, 0.008f),
                     ),
                 )
                 workspaceRoot.addChild(dockRig)
 
-                // 6. Left-Hand Palm Mini HUD (Stage-space entity updated directly at 40Hz)
+                // 5. Left-Hand Palm Mini HUD
                 val handRoot = Entity().apply { setName("HandTrackingStageRoot") }
                 owner.handTrackingRoot = handRoot
                 content.addEntity(handRoot)
@@ -1179,7 +1445,7 @@ fun KitchenMRStage() {
                 attachments.entity(PANEL_ID_PALM_HUD)?.let { panel -> palmHudRig.addChild(panel) }
                 handRoot.addChild(palmHudRig)
 
-                // 7. Camera-Attached Gesture Priming & Confirmation Capsule (hidden when idle)
+                // 6. Camera-Attached Status, Toast, Voice & Off-Screen Alarm Capsule
                 val feedbackRig = Entity().apply {
                     setName("GestureFeedbackRig")
                     val camAnchor = AnchorComponent(AnchorTarget.createCameraTarget()).apply {
@@ -1192,6 +1458,8 @@ fun KitchenMRStage() {
                 content.addEntity(feedbackRig)
 
                 owner.restoreSavedOrDefaultPoses(state)
+                if (owner.stepMeasuredHeightPx > 0) owner.updatePanelGrabOffset("step", owner.stepMeasuredHeightPx)
+                if (owner.videoMeasuredHeightPx > 0) owner.updatePanelGrabOffset("video", owner.videoMeasuredHeightPx)
             },
         )
     }
@@ -1201,17 +1469,20 @@ fun KitchenMRStage() {
 @Composable
 private fun MrHoloStepPanelContent(
     state: CookingStateHolder,
+    onHeightMeasuredPx: (Int) -> Unit,
+    onExitMr: () -> Unit,
     onCornerResizeDrag: (Float) -> Unit,
 ) {
     val recipe = state.activeGuideRecipe
     val step = state.activeGuideStep
-    val shape = RoundedCornerShape(28.dp)
+    val shape = RoundedCornerShape(KitchenRadii.Panel)
+
     if (recipe == null || step == null) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(shape)
-                .mrGlassSpecularOverlay(cornerRadius = 28.dp)
+                .onSizeChanged { onHeightMeasuredPx(it.height) }
+                .mrReadablePanelSurface(cornerRadius = KitchenRadii.Panel)
                 .padding(22.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1222,251 +1493,503 @@ private fun MrHoloStepPanelContent(
                 modifier = Modifier.size(26.dp),
                 tint = KitchenColors.adaptiveChampagne(),
             )
-            Text("请先在主页选菜", style = PicoTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                text = "请先在主页选择菜品",
+                style = PicoTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = PicoTheme.colorScheme.labelPrimary,
+            )
         }
         return
     }
-    val stepIndex = state.activeGuideStepIndex
+
     val dishPalette = DishThemeExtractor.paletteFor(recipe)
     val animatedAccent by animateColorAsState(
         targetValue = dishPalette.accent,
         animationSpec = tween(550),
         label = "MrDishAccent",
     )
-    val animatedTextAccent by animateColorAsState(
-        targetValue = dishPalette.adaptiveTextColor(),
-        animationSpec = tween(550),
-        label = "MrDishTextAccent",
-    )
+    val dishTextColor = dishPalette.adaptiveTextColor()
+
+    // In-Place Pause State
+    if (state.isCookingSessionPaused) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .onSizeChanged { onHeightMeasuredPx(it.height) }
+                .mrReadablePanelSurface(cornerRadius = KitchenRadii.Panel, accentRim = KitchenColors.adaptiveAmber())
+                .padding(20.dp),
+        ) {
+            CookingPausedOverlayCard(
+                state = state,
+                inMrStage = true,
+                onExitAction = {
+                    state.resumeCookingSession()
+                    onExitMr()
+                },
+            )
+        }
+        return
+    }
+
+    // In-Place Completion Summary State
+    val completedRecord = state.completedSummaryRecord
+    if (completedRecord != null) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .onSizeChanged { onHeightMeasuredPx(it.height) }
+                .mrReadablePanelSurface(cornerRadius = KitchenRadii.Panel, accentRim = KitchenColors.adaptiveSage())
+                .padding(20.dp),
+        ) {
+            CookingCompletionOverlayCard(
+                record = completedRecord,
+                state = state,
+                inMrStage = true,
+            )
+        }
+        return
+    }
+
+    val stepIndex = state.activeGuideStepIndex
+    val isLastStep = stepIndex >= recipe.steps.lastIndex
+    val stepIngredients = remember(recipe.id, stepIndex) {
+        StepIngredientMatcher.matchForStep(recipe, step)
+    }
+    val existingStepTimer = state.findTimerForStep(recipe.id, step.index)
     var mrTimerSec by remember(recipe.id, stepIndex) { mutableIntStateOf(step.durationSeconds.coerceIn(10, 1800)) }
 
-    Box(modifier = Modifier.fillMaxWidth()) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onSizeChanged { onHeightMeasuredPx(it.height) },
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(shape)
-                .mrGlassSpecularOverlay(cornerRadius = 28.dp, accentRim = animatedAccent)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(11.dp),
+                .mrReadablePanelSurface(cornerRadius = KitchenRadii.Panel, accentRim = animatedAccent)
+                .padding(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Compact Icon-First Header
+            // Optional First-Time 4-Gesture Micro-Guide
+            if (state.isMrGestureGuideVisible) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .mrReadablePill(cornerRadius = KitchenRadii.Inner, accentRim = KitchenColors.adaptiveIce())
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "免手势厨房捷径（湿手可用）",
+                            style = PicoTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = KitchenColors.adaptiveIce(),
+                        )
+                        Button(
+                            onClick = { state.dismissMrGestureGuide() },
+                            size = ButtonDefaults.Small,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = KitchenColors.PearlPrimary,
+                                contentColor = KitchenColors.InkDark,
+                            ),
+                        ) {
+                            Text("知道了", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Text(
+                        text = "左翻掌 呼出表盘 · 竖大拇指 下步/停铃 · 竖小拇指 上步",
+                        style = PicoTheme.typography.bodyTiny,
+                        color = PicoTheme.colorScheme.labelPrimary,
+                    )
+                }
+            }
+
+            // Header: Dish + Step + Segmented Tab (步骤 | 食材清单)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        painter = KitchenIcons.ChefPot,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = animatedTextAccent,
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(animatedAccent, CircleShape),
                     )
                     Text(
                         text = "${recipe.title} · ${stepIndex + 1}/${recipe.steps.size}",
                         style = PicoTheme.typography.labelLarge,
-                        color = animatedTextAccent,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (state.mrStepWallDocked) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .background(KitchenColors.adaptiveSage(), CircleShape),
-                        )
-                    }
-                    Icon(
-                        painter = KitchenIcons.Flame,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                        tint = KitchenColors.adaptiveAmber(),
+                        color = PicoTheme.colorScheme.labelPrimary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = step.heatLevel,
-                        style = PicoTheme.typography.labelMedium,
+                        style = PicoTheme.typography.labelSmall,
                         color = KitchenColors.adaptiveAmber(),
                         fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .background(KitchenColors.ChampagneSoft, RoundedCornerShape(KitchenRadii.Pill))
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
                     )
+                }
+
+                val segSize = SegmentControlDefaults.Small
+                SegmentControl(
+                    modifier = Modifier
+                        .width(154.dp)
+                        .height(segSize.height),
+                    cornerRadius = segSize.containerCornerRadius(),
+                ) {
+                    listOf("当前步骤", "食材(${recipe.ingredients.size})").forEachIndexed { idx, label ->
+                        SegmentItem(
+                            selected = state.mrStepSubTabIndex == idx,
+                            onClick = { state.mrStepSubTabIndex = idx },
+                            title = { Text(label) },
+                            contentPadding = segSize.itemContentPadding(),
+                            textStyle = segSize.textStyle(),
+                        )
+                    }
                 }
             }
 
-            if (state.selectedRecipes.size > 1) {
+            if (state.mrStepSubTabIndex == 1) {
+                // Full Categorized Ingredient & Dosage Checklist inside MR!
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 350.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    IngredientChecklistContent(
+                        state = state,
+                        inMrDarkSurface = false,
+                        singleRecipeOverride = recipe,
+                    )
+                }
+            } else {
+                Text(
+                    text = step.title,
+                    style = PicoTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = PicoTheme.colorScheme.labelPrimary,
+                )
+
+                // Contextual Step Ingredient & Dosage Pills
+                if (stepIngredients.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        stepIngredients.forEach { ing ->
+                            Row(
+                                modifier = Modifier
+                                    .mrReadablePill(cornerRadius = 10.dp)
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = ing.name,
+                                    style = PicoTheme.typography.labelSmall,
+                                    color = PicoTheme.colorScheme.labelPrimary,
+                                )
+                                Text(
+                                    text = ing.amount,
+                                    style = PicoTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = dishTextColor,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = step.instruction,
+                    style = PicoTheme.typography.bodyLargeMultiline,
+                    color = PicoTheme.colorScheme.labelPrimary,
+                )
+
+                if (step.safetyTip.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(KitchenColors.ChampagneSoft, RoundedCornerShape(KitchenRadii.Inner))
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            painter = KitchenIcons.ShieldAlert,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = KitchenColors.adaptiveAmber(),
+                        )
+                        Text(
+                            text = step.safetyTip,
+                            style = PicoTheme.typography.bodySmall,
+                            color = PicoTheme.colorScheme.labelPrimary,
+                        )
+                    }
+                }
+
+                // Single-Row Quick Step Timer
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .mrReadablePill(cornerRadius = KitchenRadii.Inner)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (existingStepTimer != null) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                painter = KitchenIcons.TimerClock,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = if (existingStepTimer.isRinging) KitchenColors.adaptiveRose() else KitchenColors.adaptiveSage(),
+                            )
+                            Text(
+                                text = TimeFormat.formatClock(existingStepTimer.remainingSeconds),
+                                style = PicoTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (existingStepTimer.isRinging) KitchenColors.adaptiveRose() else KitchenColors.adaptiveSage(),
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (existingStepTimer.isRinging) {
+                                Button(
+                                    onClick = { state.acknowledgeTimerAlarm(existingStepTimer.id) },
+                                    size = ButtonDefaults.Small,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = KitchenColors.PearlPrimary,
+                                        contentColor = KitchenColors.InkDark,
+                                    ),
+                                ) { Text("停响", fontWeight = FontWeight.SemiBold) }
+                            } else {
+                                Button(
+                                    onClick = { state.togglePauseTimer(existingStepTimer.id) },
+                                    size = ButtonDefaults.Small,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = KitchenColors.GlassControlFill,
+                                        contentColor = PicoTheme.colorScheme.labelPrimary,
+                                    ),
+                                ) { Text(if (existingStepTimer.status == TimerRiskStatus.PAUSED) "继续" else "暂停") }
+                            }
+                            Button(
+                                onClick = { state.adjustTimerSeconds(existingStepTimer.id, +60) },
+                                size = ButtonDefaults.Small,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = KitchenColors.GlassControlFill,
+                                    contentColor = PicoTheme.colorScheme.labelPrimary,
+                                ),
+                            ) { Text("+1分") }
+                        }
+                    } else {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                painter = KitchenIcons.TimerClock,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = dishTextColor,
+                            )
+                            Text(
+                                text = TimeFormat.formatClock(mrTimerSec),
+                                style = PicoTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = dishTextColor,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Button(
+                                onClick = { mrTimerSec = (mrTimerSec - 30).coerceAtLeast(10) },
+                                size = ButtonDefaults.Small,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = KitchenColors.GlassControlSubtle,
+                                    contentColor = PicoTheme.colorScheme.labelPrimary,
+                                ),
+                            ) { Text("-30s") }
+                            Button(
+                                onClick = { mrTimerSec = (mrTimerSec + 30).coerceAtMost(3600) },
+                                size = ButtonDefaults.Small,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = KitchenColors.GlassControlSubtle,
+                                    contentColor = PicoTheme.colorScheme.labelPrimary,
+                                ),
+                            ) { Text("+30s") }
+                            Button(
+                                onClick = { state.startCurrentStepTimer(durationOverrideSeconds = mrTimerSec) },
+                                size = ButtonDefaults.Small,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = KitchenColors.PearlPrimary,
+                                    contentColor = KitchenColors.InkDark,
+                                ),
+                                leadingIcon = {
+                                    Icon(
+                                        painter = KitchenIcons.PlayTriangle,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                },
+                            ) {
+                                Text("开计", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+
+                // Wet-hand friendly Step Navigation + Pause + Completion Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .height(50.dp),
+                        onClick = { state.moveGuideStep(-1) },
+                        enabled = stepIndex > 0,
+                        size = ButtonDefaults.Regular,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = KitchenColors.GlassControlFill,
+                            contentColor = PicoTheme.colorScheme.labelPrimary,
+                        ),
+                        leadingIcon = {
+                            Icon(
+                                painter = KitchenIcons.ChevronLeft,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                    ) { Text("上步") }
+
+                    Button(
+                        modifier = Modifier
+                            .weight(0.75f)
+                            .height(50.dp),
+                        onClick = { state.pauseCookingSession() },
+                        size = ButtonDefaults.Regular,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = KitchenColors.GlassControlSubtle,
+                            contentColor = PicoTheme.colorScheme.labelPrimary,
+                        ),
+                        leadingIcon = {
+                            Icon(
+                                painter = KitchenIcons.PauseCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        },
+                    ) { Text("暂离") }
+
+                    if (isLastStep) {
+                        Button(
+                            modifier = Modifier
+                                .weight(1.2f)
+                                .height(50.dp),
+                            onClick = { state.completeCurrentDishCheckIn() },
+                            size = ButtonDefaults.Regular,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = KitchenColors.SageBright,
+                                contentColor = KitchenColors.InkDark,
+                            ),
+                            leadingIcon = {
+                                Icon(
+                                    painter = KitchenIcons.CheckMark,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            },
+                        ) { Text("完成出锅", fontWeight = FontWeight.Bold) }
+                    } else {
+                        Button(
+                            modifier = Modifier
+                                .weight(1.2f)
+                                .height(50.dp),
+                            onClick = { state.moveGuideStep(+1) },
+                            size = ButtonDefaults.Regular,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = KitchenColors.PearlPrimary,
+                                contentColor = KitchenColors.InkDark,
+                            ),
+                            trailingIcon = {
+                                Icon(
+                                    painter = KitchenIcons.ChevronRight,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                        ) { Text("下步", fontWeight = FontWeight.Bold) }
+                    }
+                }
+
+                // AI Quick Rescue Chips
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    state.selectedRecipes.forEach { dish ->
-                        ToggleableChip(
-                            label = { Text(dish.title) },
-                            isToggleOn = dish.id == recipe.id,
-                            onClick = { state.switchActiveGuideRecipe(dish.id) },
+                    SampleRecipes.copilotQuickQuestions.take(2).forEach { q ->
+                        ButtonChip(
+                            label = {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        painter = KitchenIcons.SparkleAi,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(q)
+                                }
+                            },
+                            onClick = { state.askCopilotQuestion(q) },
                         )
                     }
                 }
-            }
 
-            Text(
-                text = step.title,
-                style = PicoTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = step.instruction,
-                style = PicoTheme.typography.bodyMediumMultiline,
-            )
-
-            // Sleek icon + slider quick clock setter
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            painter = KitchenIcons.AlarmClock,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = animatedTextAccent,
-                        )
-                        Text(
-                            text = TimeFormat.formatClock(mrTimerSec),
-                            style = PicoTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = animatedTextAccent,
-                        )
-                    }
-                    Button(
-                        onClick = { state.startCurrentStepTimer(durationOverrideSeconds = mrTimerSec) },
-                        size = ButtonDefaults.Small,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = KitchenColors.PearlPrimary,
-                            contentColor = KitchenColors.InkDark,
-                        ),
-                        leadingIcon = {
-                            Icon(
-                                painter = KitchenIcons.PlayTriangle,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        },
-                    ) {
-                        Text("开计", fontWeight = FontWeight.SemiBold)
-                    }
-                }
-                Slider(
-                    value = mrTimerSec.coerceAtMost(1800).toFloat(),
-                    onValueChange = { raw ->
-                        mrTimerSec = ((raw / 10f).roundToInt() * 10).coerceIn(10, 1800)
-                    },
-                    valueRange = 10f..1800f,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            // Crisp enlarged icon-led step navigation for busy-hand pinching
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Button(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp),
-                    onClick = { state.moveGuideStep(-1) },
-                    enabled = stepIndex > 0,
-                    size = ButtonDefaults.Regular,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = KitchenColors.GlassControlFill,
-                        contentColor = PicoTheme.colorScheme.labelPrimary,
-                    ),
-                    leadingIcon = {
-                        Icon(
-                            painter = KitchenIcons.ChevronLeft,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                ) { Text("上步", fontWeight = FontWeight.Medium) }
-
-                Button(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp),
-                    onClick = { state.moveGuideStep(+1) },
-                    enabled = stepIndex < recipe.steps.lastIndex,
-                    size = ButtonDefaults.Regular,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = animatedAccent,
-                        contentColor = KitchenColors.InkDark,
-                    ),
-                    trailingIcon = {
-                        Icon(
-                            painter = KitchenIcons.ChevronRight,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                ) { Text("下步", fontWeight = FontWeight.Bold) }
-            }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                SampleRecipes.copilotQuickQuestions.take(2).forEach { q ->
-                    ButtonChip(
-                        label = {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    painter = KitchenIcons.SparkleAi,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(13.dp),
-                                )
-                                Text(q)
-                            }
-                        },
-                        onClick = { state.askCopilotQuestion(q) },
+                val latestQa = state.copilotHistory.firstOrNull()
+                if (state.copilotStreamingDraft.isNotBlank()) {
+                    Text(
+                        text = state.copilotStreamingDraft,
+                        style = PicoTheme.typography.bodySmall,
+                        color = KitchenColors.adaptiveIce(),
+                        fontWeight = FontWeight.Medium,
+                    )
+                } else if (latestQa != null && latestQa.recipeTitle == recipe.title) {
+                    Text(
+                        text = latestQa.answer,
+                        style = PicoTheme.typography.bodySmall,
+                        color = KitchenColors.adaptiveIce(),
+                        fontWeight = FontWeight.Medium,
                     )
                 }
-            }
-
-            val latestQa = state.copilotHistory.firstOrNull()
-            val adaptiveIce = KitchenColors.adaptiveIce()
-            if (state.copilotStreamingDraft.isNotBlank()) {
-                Text(
-                    text = state.copilotStreamingDraft,
-                    style = PicoTheme.typography.bodySmall,
-                    color = adaptiveIce,
-                    fontWeight = FontWeight.Medium,
-                )
-            } else if (latestQa != null && latestQa.recipeTitle == recipe.title) {
-                Text(
-                    text = latestQa.answer,
-                    style = PicoTheme.typography.bodySmall,
-                    color = adaptiveIce,
-                    fontWeight = FontWeight.Medium,
-                )
             }
         }
 
         PicoCornerResizeHandleOverlay(
-            modifier = Modifier.align(Alignment.BottomEnd).zOffset { 28f },
-            cornerRadius = 28.dp,
+            modifier = Modifier.align(Alignment.BottomEnd).zOffset { 24f },
+            cornerRadius = KitchenRadii.Panel,
             accentColor = animatedAccent,
             currentScale = state.mrStepScale,
             minScale = 0.70f,
@@ -1476,155 +1999,31 @@ private fun MrHoloStepPanelContent(
     }
 }
 
-/**
- * Floating icon-coded ingredient checklist perched right above the tangible 3D Ceramic Ingredient Bowl.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun MrIngredientBowlCard(state: CookingStateHolder) {
-    val recipe = state.activeGuideRecipe
-    val shape = RoundedCornerShape(24.dp)
-    val dishPalette = DishThemeExtractor.paletteFor(recipe)
-    val dishTextColor = dishPalette.adaptiveTextColor()
-    val sageColor = KitchenColors.adaptiveSage()
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .mrGlassSpecularOverlay(cornerRadius = 24.dp, accentRim = dishPalette.accent)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    painter = KitchenIcons.IngredientBowl,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = dishTextColor,
-                )
-                Text(
-                    text = recipe?.let { "${it.title} · 用料" } ?: "备菜碗",
-                    style = PicoTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = dishTextColor,
-                )
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (recipe != null) {
-                    val doneCount = recipe.ingredients.count { it.uniqueKey(recipe.id) in state.checkedPrepKeys }
-                    Text(
-                        text = "$doneCount/${recipe.ingredients.size}",
-                        style = PicoTheme.typography.labelMedium,
-                        color = sageColor,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                IconButton(
-                    onClick = { state.isMrIngredientCardExpanded = false },
-                    size = IconButtonDefaults.Small,
-                    colors = IconButtonDefaults.iconButtonColors(
-                        containerColor = KitchenColors.GlassControlSubtle,
-                        contentColor = PicoTheme.colorScheme.labelSecondary,
-                    ),
-                ) {
-                    Icon(
-                        painter = KitchenIcons.CloseCross,
-                        contentDescription = "收起用料清单",
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-            }
-        }
-
-        if (recipe == null || recipe.ingredients.isEmpty()) {
-            Text(
-                text = "选菜后显示食材",
-                style = PicoTheme.typography.bodySmall,
-                color = PicoTheme.colorScheme.labelSecondary,
-            )
-        } else {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                recipe.ingredients.forEach { ing ->
-                    val key = ing.uniqueKey(recipe.id)
-                    val checked = key in state.checkedPrepKeys
-                    val catIcon = when (ing.category) {
-                        "调料" -> KitchenIcons.SeasoningBottle
-                        "配料" -> KitchenIcons.LeafVeggie
-                        else -> KitchenIcons.IngredientBowl
-                    }
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                if (checked) KitchenColors.SageGlow else KitchenColors.GlassControlFill,
-                            )
-                            .clickable { state.togglePrepItem(key) }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            painter = if (checked) KitchenIcons.CheckMark else catIcon,
-                            contentDescription = null,
-                            modifier = Modifier.size(13.dp),
-                            tint = if (checked) sageColor else dishTextColor,
-                        )
-                        Text(
-                            text = "${ing.name} ${ing.amount}",
-                            style = PicoTheme.typography.bodyTiny,
-                            color = PicoTheme.colorScheme.labelPrimary,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun MrFloatingVideoPanelContent(
     state: CookingStateHolder,
+    onHeightMeasuredPx: (Int) -> Unit,
     onCornerResizeDrag: (Float) -> Unit,
 ) {
     val recipe = state.activeGuideRecipe ?: return
     val step = state.activeGuideStep ?: return
     val context = LocalContext.current
-    val shape = RoundedCornerShape(26.dp)
     val dishPalette = DishThemeExtractor.paletteFor(recipe)
     val animatedAccent by animateColorAsState(
         targetValue = dishPalette.accent,
         animationSpec = tween(550),
         label = "MrVideoAccent",
     )
-    val animatedTextAccent by animateColorAsState(
-        targetValue = dishPalette.adaptiveTextColor(),
-        animationSpec = tween(550),
-        label = "MrVideoTextAccent",
-    )
 
-    Box(modifier = Modifier.fillMaxWidth()) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onSizeChanged { onHeightMeasuredPx(it.height) },
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(shape)
-                .mrGlassSpecularOverlay(cornerRadius = 26.dp, accentRim = animatedAccent)
+                .mrReadablePanelSurface(cornerRadius = 24.dp, accentRim = animatedAccent)
                 .pointerInput(context, state) {
                     detectSpatialScaleGesture(context) { event ->
                         val delta = event.scaleValue
@@ -1633,7 +2032,7 @@ private fun MrFloatingVideoPanelContent(
                         }
                     }
                 }
-                .padding(14.dp),
+                .padding(start = 14.dp, top = 12.dp, end = 14.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
@@ -1649,46 +2048,61 @@ private fun MrFloatingVideoPanelContent(
                         painter = KitchenIcons.VideoWindow,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
-                        tint = animatedTextAccent,
+                        tint = animatedAccent,
                     )
                     Text(
-                        text = recipe.title,
+                        text = "${recipe.title} · 实操画面",
                         style = PicoTheme.typography.labelLarge,
                         color = PicoTheme.colorScheme.labelPrimary,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    if (state.mrVideoWallDocked) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .background(KitchenColors.adaptiveSage(), CircleShape),
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (state.isStepAbLoopEnabled) {
+                        Text(
+                            text = "单步循环",
+                            style = PicoTheme.typography.bodyTiny,
+                            color = KitchenColors.adaptiveSage(),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    IconButton(
+                        onClick = { state.isMrFloatingVideoVisible = false },
+                        size = IconButtonDefaults.Small,
+                        colors = IconButtonDefaults.iconButtonColors(
+                            containerColor = KitchenColors.GlassControlSubtle,
+                            contentColor = PicoTheme.colorScheme.labelSecondary,
+                        ),
+                    ) {
+                        Icon(
+                            painter = KitchenIcons.ChevronDown,
+                            contentDescription = "隐藏视频",
+                            modifier = Modifier.size(14.dp),
                         )
                     }
                 }
-
-                Icon(
-                    painter = if (state.isStepAbLoopEnabled) KitchenIcons.LoopArrows else KitchenIcons.PlayTriangle,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                    tint = animatedTextAccent,
-                )
             }
 
-            Box(modifier = Modifier.fillMaxWidth().zOffset { 22f }) {
-                StepVisualCard(
-                    recipe = recipe,
-                    step = step,
-                    state = state,
-                    videoHeight = 248.dp,
-                    compactControls = true,
-                    isPlaybackActive = state.isInMrStage && state.isMrFloatingVideoVisible,
-                )
-            }
+            StepVisualCard(
+                recipe = recipe,
+                step = step,
+                state = state,
+                videoHeight = 248.dp,
+                compactControls = true,
+                isPlaybackActive = state.isInMrStage &&
+                    state.isMrFloatingVideoVisible &&
+                    !state.isCookingSessionPaused,
+                inMrDarkSurface = false,
+            )
         }
 
         PicoCornerResizeHandleOverlay(
-            modifier = Modifier.align(Alignment.BottomEnd).zOffset { 28f },
-            cornerRadius = 26.dp,
+            modifier = Modifier.align(Alignment.BottomEnd).zOffset { 24f },
+            cornerRadius = 24.dp,
             accentColor = animatedAccent,
             currentScale = state.mrVideoScale,
             minScale = 0.65f,
@@ -1725,7 +2139,7 @@ private fun PicoCornerResizeHandleOverlay(
     val haloColor = when {
         isActivelyResizing && (atMin || atMax) -> KitchenColors.RoseAlert
         isActivelyResizing -> accentColor
-        else -> accentColor.copy(alpha = 0.42f)
+        else -> Color.White.copy(alpha = 0.45f)
     }
 
     Box(
@@ -1735,8 +2149,8 @@ private fun PicoCornerResizeHandleOverlay(
         if (isActivelyResizing && (atMin || atMax)) {
             Box(
                 modifier = Modifier
-                    .padding(end = 56.dp, bottom = 14.dp)
-                    .background(Color(0xC8101622), RoundedCornerShape(999.dp))
+                    .padding(end = 46.dp, bottom = 12.dp)
+                    .background(Color(0xD6101622), RoundedCornerShape(KitchenRadii.Pill))
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
                 Text(
@@ -1750,11 +2164,11 @@ private fun PicoCornerResizeHandleOverlay(
 
         Box(
             modifier = Modifier
-                .size(64.dp)
+                .size(42.dp)
                 .spatialHoverEffect { ctx ->
-                    animation(spring(dampingRatio = 0.82f, stiffness = 1200f, delayMillis = 0)) {
-                        alpha(if (ctx.isActive || isActivelyResizing) 1.0f else 0.16f)
-                        scale(if (ctx.isActive || isActivelyResizing) 1.14f else 0.94f, origin = TransformOrigin(1f, 1f))
+                    animation(spring(dampingRatio = 0.84f, stiffness = 1200f, delayMillis = 0)) {
+                        alpha(if (ctx.isActive || isActivelyResizing) 1.0f else 0.25f)
+                        scale(if (ctx.isActive || isActivelyResizing) 1.12f else 0.96f, origin = TransformOrigin(1f, 1f))
                     }
                 }
                 .pointerInput(context) {
@@ -1765,28 +2179,19 @@ private fun PicoCornerResizeHandleOverlay(
                     }
                 }
                 .drawBehind {
-                    val inset = 7.dp.toPx()
-                    val arcRadius = (cornerRadius.toPx() - 4.dp.toPx()).coerceIn(14f, size.minDimension * 0.48f)
+                    val inset = 6.dp.toPx()
+                    val arcRadius = (cornerRadius.toPx() - 4.dp.toPx()).coerceIn(12f, size.minDimension * 0.52f)
                     val arcDiameter = arcRadius * 2f
                     val arcTopLeft = Offset(size.width - inset - arcDiameter, size.height - inset - arcDiameter)
 
                     drawArc(
-                        color = haloColor.copy(alpha = if (isActivelyResizing) 0.78f else 0.40f),
-                        startAngle = 4f,
-                        sweepAngle = 82f,
-                        useCenter = false,
-                        topLeft = arcTopLeft,
-                        size = Size(arcDiameter, arcDiameter),
-                        style = Stroke(width = (if (isActivelyResizing) 11.dp else 7.dp).toPx(), cap = StrokeCap.Round),
-                    )
-                    drawArc(
-                        color = Color.White.copy(alpha = if (isActivelyResizing) 1.0f else 0.96f),
+                        color = haloColor.copy(alpha = if (isActivelyResizing) 0.85f else 0.48f),
                         startAngle = 8f,
                         sweepAngle = 74f,
                         useCenter = false,
                         topLeft = arcTopLeft,
                         size = Size(arcDiameter, arcDiameter),
-                        style = Stroke(width = (if (isActivelyResizing) 4.2.dp else 3.4.dp).toPx(), cap = StrokeCap.Round),
+                        style = Stroke(width = (if (isActivelyResizing) 4.dp else 3.dp).toPx(), cap = StrokeCap.Round),
                     )
                 },
         )
@@ -1794,17 +2199,16 @@ private fun PicoCornerResizeHandleOverlay(
 }
 
 /**
- * Objects-first floating dial UI perched above each 3D Minimalist Aluminum Kitchen Timer Clock:
- * - Collapsed by default into a compact, unobtrusive capsule (`定时` or live `MM:SS` countdown + play/pause)
- *   so the sculpted 3D clock stays the visual star on the stove countertop.
- * - Expands into full slider & adjustment controls on tap (or automatically while ringing / overtime).
+ * Expandable 2D Spatial Clock Icon & Timer Panel:
+ * - Collapsed: crisp 2D frosted-glass alarm clock icon tile (live ticking dial + countdown); tap to expand.
+ * - Expanded: clean frosted-glass timer panel (`Slider` + `1m/3m/5m/10m`, or live controls with collapse/delete).
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MrClockDialCard(
     slotIndex: Int,
     timer: KitchenTimerItem?,
     isExpanded: Boolean,
+    onHeightMeasuredPx: (Int) -> Unit,
     onToggleExpand: () -> Unit,
     state: CookingStateHolder,
 ) {
@@ -1823,65 +2227,160 @@ private fun MrClockDialCard(
             timer.isWarningSoon -> KitchenColors.adaptiveAmber()
             else -> KitchenColors.adaptiveSage()
         }
-        val pillShape = RoundedCornerShape(999.dp)
-        Row(
+        val iconShape = RoundedCornerShape(24.dp)
+        Column(
             modifier = Modifier
-                .width(if (timer == null) 142.dp else 188.dp)
-                .clip(pillShape)
+                .width(96.dp)
+                .onSizeChanged { onHeightMeasuredPx(it.height) }
+                .clip(iconShape)
                 .backgroundMaterial(
                     enable = true,
                     style = Material.Regular,
                     highlight = MaterialHighlight.Visible,
                 )
-                .mrGlassSpecularOverlay(cornerRadius = 999.dp, accentRim = pillAccent)
+                .mrGlassSpecularOverlay(cornerRadius = 24.dp, accentRim = pillAccent)
                 .clickable(onClick = onToggleExpand)
-                .padding(horizontal = 14.dp, vertical = 9.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    painter = KitchenIcons.AlarmClock,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = pillTextColor,
+            Canvas(modifier = Modifier.size(48.dp)) {
+                val c = Offset(size.width * 0.50f, size.height * 0.56f)
+                val r = size.minDimension * 0.37f
+                val strokePx = 2.6.dp.toPx()
+
+                // Twin curved alarm bells + top stem
+                drawArc(
+                    color = pillTextColor.copy(alpha = 0.78f),
+                    startAngle = 195f,
+                    sweepAngle = 78f,
+                    useCenter = false,
+                    topLeft = Offset(size.width * 0.11f, size.height * 0.08f),
+                    size = Size(size.width * 0.25f, size.height * 0.22f),
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round),
                 )
+                drawArc(
+                    color = pillTextColor.copy(alpha = 0.78f),
+                    startAngle = -93f,
+                    sweepAngle = 78f,
+                    useCenter = false,
+                    topLeft = Offset(size.width * 0.64f, size.height * 0.08f),
+                    size = Size(size.width * 0.25f, size.height * 0.22f),
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                )
+                drawLine(
+                    color = pillTextColor.copy(alpha = 0.65f),
+                    start = Offset(c.x, c.y - r - strokePx * 1.4f),
+                    end = Offset(c.x, c.y - r),
+                    strokeWidth = strokePx,
+                    cap = StrokeCap.Round,
+                )
+
+                // Outer dial track
+                drawCircle(
+                    color = pillTextColor.copy(alpha = 0.22f),
+                    radius = r,
+                    center = c,
+                    style = Stroke(width = 2.4.dp.toPx()),
+                )
+
+                // Active circular countdown sweep
+                if (timer != null) {
+                    val arcTopLeft = Offset(c.x - r, c.y - r)
+                    drawArc(
+                        color = pillTextColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f * timer.progressFraction.coerceIn(0.03f, 1f),
+                        useCenter = false,
+                        topLeft = arcTopLeft,
+                        size = Size(r * 2f, r * 2f),
+                        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                }
+
+                // 12 crisp radial ticks
+                for (i in 0 until 12) {
+                    val deg = i * 30.0 - 90.0
+                    val rad = Math.toRadians(deg)
+                    val isCardinal = i % 3 == 0
+                    val outerR = r * 0.84f
+                    val innerR = r * if (isCardinal) 0.62f else 0.71f
+                    drawLine(
+                        color = pillTextColor.copy(alpha = if (isCardinal) 0.82f else 0.40f),
+                        start = Offset(
+                            c.x + (cos(rad) * innerR).toFloat(),
+                            c.y + (sin(rad) * innerR).toFloat(),
+                        ),
+                        end = Offset(
+                            c.x + (cos(rad) * outerR).toFloat(),
+                            c.y + (sin(rad) * outerR).toFloat(),
+                        ),
+                        strokeWidth = if (isCardinal) 1.7.dp.toPx() else 1.1.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+
+                // Clock hands
+                val handStroke = 2.0.dp.toPx()
+                if (timer == null) {
+                    // Classic balanced 10:10 idle hands
+                    val hourRad = Math.toRadians(-150.0)
+                    val minRad = Math.toRadians(-30.0)
+                    drawLine(
+                        color = pillTextColor,
+                        start = c,
+                        end = Offset(c.x + (cos(hourRad) * r * 0.46f).toFloat(), c.y + (sin(hourRad) * r * 0.46f).toFloat()),
+                        strokeWidth = handStroke,
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = pillTextColor,
+                        start = c,
+                        end = Offset(c.x + (cos(minRad) * r * 0.64f).toFloat(), c.y + (sin(minRad) * r * 0.64f).toFloat()),
+                        strokeWidth = handStroke,
+                        cap = StrokeCap.Round,
+                    )
+                } else {
+                    val minHandDeg = -90.0 + ((timer.remainingSeconds / 60f) % 60f) * 6.0
+                    val secHandDeg = -90.0 + (timer.remainingSeconds % 60) * 6.0
+                    val minRad = Math.toRadians(minHandDeg)
+                    val secRad = Math.toRadians(secHandDeg)
+                    drawLine(
+                        color = pillTextColor,
+                        start = c,
+                        end = Offset(c.x + (cos(minRad) * r * 0.48f).toFloat(), c.y + (sin(minRad) * r * 0.48f).toFloat()),
+                        strokeWidth = handStroke,
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = pillTextColor.copy(alpha = 0.85f),
+                        start = c,
+                        end = Offset(c.x + (cos(secRad) * r * 0.66f).toFloat(), c.y + (sin(secRad) * r * 0.66f).toFloat()),
+                        strokeWidth = 1.4.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+                drawCircle(color = pillTextColor, radius = 2.4.dp.toPx(), center = c)
+            }
+
+            if (timer == null) {
                 Text(
-                    text = if (timer == null) "定时" else TimeFormat.formatClock(timer.remainingSeconds),
-                    style = PicoTheme.typography.titleMedium,
+                    text = "定时",
+                    style = PicoTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = pillTextColor,
                 )
-            }
-
-            if (timer != null) {
-                IconButton(
-                    onClick = { state.togglePauseTimer(timer.id) },
-                    size = IconButtonDefaults.Small,
-                    colors = IconButtonDefaults.iconButtonColors(
-                        containerColor = KitchenColors.GlassControlFill,
-                        contentColor = PicoTheme.colorScheme.labelPrimary,
-                    ),
-                ) {
-                    Icon(
-                        painter = if (timer.status == TimerRiskStatus.PAUSED) {
-                            KitchenIcons.PlayTriangle
-                        } else {
-                            KitchenIcons.PauseBars
-                        },
-                        contentDescription = if (timer.status == TimerRiskStatus.PAUSED) "继续" else "暂停",
-                        modifier = Modifier.size(13.dp),
-                    )
-                }
             } else {
-                Icon(
-                    painter = KitchenIcons.PlusMark,
-                    contentDescription = "展开定时",
-                    modifier = Modifier.size(14.dp),
-                    tint = PicoTheme.colorScheme.labelSecondary,
+                Text(
+                    text = if (timer.status == TimerRiskStatus.PAUSED) {
+                        "⏸ ${TimeFormat.formatClock(timer.remainingSeconds)}"
+                    } else {
+                        TimeFormat.formatClock(timer.remainingSeconds)
+                    },
+                    style = PicoTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = pillTextColor,
+                    maxLines = 1,
                 )
             }
         }
@@ -1894,6 +2393,7 @@ private fun MrClockDialCard(
         Column(
             modifier = Modifier
                 .width(292.dp)
+                .onSizeChanged { onHeightMeasuredPx(it.height) }
                 .clip(shape)
                 .backgroundMaterial(
                     enable = true,
@@ -1914,7 +2414,7 @@ private fun MrClockDialCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        painter = KitchenIcons.AlarmClock,
+                        painter = KitchenIcons.TimerClock,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                         tint = dishTextColor,
@@ -1932,7 +2432,7 @@ private fun MrClockDialCard(
                 ) {
                     IconButton(
                         onClick = {
-                            state.startNamedTimer("计时器", draftSec)
+                            state.startTimerInMrSlot(slotIndex, "计时器", draftSec)
                             if (slotIndex in state.mrExpandedClockSlots) {
                                 onToggleExpand()
                             }
@@ -1958,8 +2458,8 @@ private fun MrClockDialCard(
                         ),
                     ) {
                         Icon(
-                            painter = KitchenIcons.CloseCross,
-                            contentDescription = "收起",
+                            painter = KitchenIcons.ChevronDown,
+                            contentDescription = "收起面板",
                             modifier = Modifier.size(14.dp),
                         )
                     }
@@ -1996,7 +2496,7 @@ private fun MrClockDialCard(
     }
 
     val accent = when {
-        timer.isRinging || timer.status == TimerRiskStatus.OVERTIME -> KitchenColors.RoseAlert
+        timer.isRinging || timer.status == TimerRiskStatus.OVERTIME -> KitchenColors.adaptiveRose()
         timer.isWarningSoon -> KitchenColors.adaptiveAmber()
         else -> KitchenColors.adaptiveSage()
     }
@@ -2004,6 +2504,7 @@ private fun MrClockDialCard(
     Column(
         modifier = Modifier
             .width(292.dp)
+            .onSizeChanged { onHeightMeasuredPx(it.height) }
             .clip(shape)
             .backgroundMaterial(
                 enable = true,
@@ -2025,7 +2526,7 @@ private fun MrClockDialCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    painter = KitchenIcons.AlarmClock,
+                    painter = KitchenIcons.TimerClock,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                     tint = accent,
@@ -2034,7 +2535,9 @@ private fun MrClockDialCard(
                     text = timer.label,
                     style = PicoTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
+                    color = PicoTheme.colorScheme.labelPrimary,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Row(
@@ -2044,7 +2547,10 @@ private fun MrClockDialCard(
                 SymbolicCircularProgressIndicator(
                     progress = { timer.progressFraction },
                     progressSymbol = {
-                        Text("${(timer.progressFraction * 100).toInt()}%", style = PicoTheme.typography.bodyTiny)
+                        Text(
+                            text = "${(timer.progressFraction * 100).toInt()}%",
+                            style = PicoTheme.typography.bodyTiny,
+                        )
                     },
                 )
                 if (!timer.isRinging && timer.status != TimerRiskStatus.OVERTIME) {
@@ -2057,8 +2563,8 @@ private fun MrClockDialCard(
                         ),
                     ) {
                         Icon(
-                            painter = KitchenIcons.CloseCross,
-                            contentDescription = "收起",
+                            painter = KitchenIcons.ChevronDown,
+                            contentDescription = "收起面板",
                             modifier = Modifier.size(14.dp),
                         )
                     }
@@ -2068,7 +2574,7 @@ private fun MrClockDialCard(
 
         Text(
             text = TimeFormat.formatClock(timer.remainingSeconds),
-            style = PicoTheme.typography.displaySmall,
+            style = PicoTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             color = accent,
         )
@@ -2077,7 +2583,7 @@ private fun MrClockDialCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            listOf(-60 to "-1m", -15 to "-15s", +15 to "+15s", +60 to "+1m").forEach { (delta, lbl) ->
+            listOf(-60 to "-1m", -10 to "-10s", +10 to "+10s", +60 to "+1m").forEach { (delta, lbl) ->
                 Button(
                     modifier = Modifier.weight(1f),
                     onClick = { state.adjustTimerSeconds(timer.id, delta) },
@@ -2112,7 +2618,7 @@ private fun MrClockDialCard(
                         )
                     },
                 ) {
-                    Text("关闹钟", fontWeight = FontWeight.SemiBold)
+                    Text("我知道了", fontWeight = FontWeight.SemiBold)
                 }
             } else {
                 Button(
@@ -2148,8 +2654,8 @@ private fun MrClockDialCard(
                 ),
             ) {
                 Icon(
-                    painter = KitchenIcons.CloseCross,
-                    contentDescription = "关闭",
+                    painter = KitchenIcons.TrashBin,
+                    contentDescription = "删除计时器",
                     modifier = Modifier.size(15.dp),
                 )
             }
@@ -2157,16 +2663,13 @@ private fun MrClockDialCard(
     }
 }
 
-/**
- * Ultra-clean Icon-First MR Control Dock (replaces text-heavy dock bar with pure spatial icons).
- */
 @Composable
 private fun MrControlDockContent(
     state: CookingStateHolder,
     onRequestGesturePermission: () -> Unit,
+    onToggleWallSnap: () -> Unit,
     onExitMr: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(999.dp)
     val dishPalette = DishThemeExtractor.paletteFor(state.activeGuideRecipe)
     val dishTextColor = dishPalette.adaptiveTextColor()
     val audioEffectPlayer = LocalAudioEffectPlayer.current
@@ -2174,9 +2677,8 @@ private fun MrControlDockContent(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .mrGlassSpecularOverlay(cornerRadius = 999.dp, accentRim = dishPalette.accent)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .mrReadablePanelSurface(cornerRadius = KitchenRadii.Pill, accentRim = dishPalette.accent)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -2219,19 +2721,25 @@ private fun MrControlDockContent(
         )
 
         DockIconToggle(
-            icon = KitchenIcons.IngredientBowl,
-            label = "备料",
-            active = state.isMrIngredientBowlVisible,
+            icon = KitchenIcons.ResetCenter,
+            label = if (state.isMrWallSnapEnabled) "挂墙中" else "挂墙",
+            active = state.isMrWallSnapEnabled,
             activeTint = KitchenColors.adaptiveSage(),
-            onClick = { state.isMrIngredientBowlVisible = !state.isMrIngredientBowlVisible },
+            onClick = onToggleWallSnap,
         )
 
         DockIconToggle(
-            icon = KitchenIcons.ResetCenter,
-            label = "重置",
-            active = false,
-            activeTint = dishTextColor,
-            onClick = { state.mrResetLayoutToken++ },
+            icon = KitchenIcons.Checklist,
+            label = "指引",
+            active = state.isMrGestureGuideVisible,
+            activeTint = KitchenColors.adaptiveIce(),
+            onClick = {
+                if (state.isMrGestureGuideVisible) {
+                    state.dismissMrGestureGuide()
+                } else {
+                    state.showMrGestureGuide()
+                }
+            },
         )
 
         Button(
@@ -2264,17 +2772,17 @@ private fun DockIconToggle(
 ) {
     Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(if (active) KitchenColors.GlassControlFill else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Icon(
             painter = icon,
             contentDescription = label,
-            modifier = Modifier.size(19.dp),
+            modifier = Modifier.size(18.dp),
             tint = if (active) activeTint else PicoTheme.colorScheme.labelPrimary,
         )
         Text(
@@ -2299,14 +2807,12 @@ private fun MrPalmMiniHudContent(
     val dishPalette = DishThemeExtractor.paletteFor(recipe)
     val dishTextColor = dishPalette.adaptiveTextColor()
     val audioEffectPlayer = LocalAudioEffectPlayer.current
-    val shape = RoundedCornerShape(24.dp)
 
     if (recipe == null || step == null) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(shape)
-                .mrGlassSpecularOverlay(cornerRadius = 24.dp)
+                .mrReadablePanelSurface(cornerRadius = 24.dp)
                 .padding(14.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -2317,25 +2823,31 @@ private fun MrPalmMiniHudContent(
                 modifier = Modifier.size(18.dp),
                 tint = KitchenColors.adaptiveChampagne(),
             )
-            Text("请先选择菜谱", style = PicoTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = "请先选择菜谱",
+                style = PicoTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = PicoTheme.colorScheme.labelPrimary,
+            )
         }
         return
     }
 
     val stepIndex = state.activeGuideStepIndex
+    val isLastStep = stepIndex >= recipe.steps.lastIndex
     val ringingTimer = state.activeTimers.firstOrNull { it.isRinging }
-    val topTimer = ringingTimer ?: state.activeTimers.firstOrNull()
+    val stepTimer = state.findTimerForStep(recipe.id, step.index)
+    val displayTimer = ringingTimer ?: state.soonestActiveTimer
     val timerColor = when {
-        ringingTimer != null -> KitchenColors.RoseAlert
-        topTimer?.isWarningSoon == true -> KitchenColors.adaptiveAmber()
+        ringingTimer != null -> KitchenColors.adaptiveRose()
+        displayTimer?.isWarningSoon == true -> KitchenColors.adaptiveAmber()
         else -> KitchenColors.adaptiveSage()
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .mrGlassSpecularOverlay(cornerRadius = 24.dp, accentRim = dishPalette.accent)
+            .mrReadablePanelSurface(cornerRadius = 24.dp, accentRim = dishPalette.accent)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -2359,12 +2871,6 @@ private fun MrPalmMiniHudContent(
                     fontWeight = FontWeight.Bold,
                     color = dishTextColor,
                 )
-                Icon(
-                    painter = KitchenIcons.Flame,
-                    contentDescription = null,
-                    modifier = Modifier.size(13.dp),
-                    tint = KitchenColors.adaptiveAmber(),
-                )
                 Text(
                     text = step.heatLevel,
                     style = PicoTheme.typography.bodyTiny,
@@ -2373,22 +2879,44 @@ private fun MrPalmMiniHudContent(
                 )
             }
 
-            if (topTimer != null) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (displayTimer != null) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            painter = KitchenIcons.TimerClock,
+                            contentDescription = null,
+                            modifier = Modifier.size(13.dp),
+                            tint = timerColor,
+                        )
+                        Text(
+                            text = TimeFormat.formatClock(displayTimer.remainingSeconds),
+                            style = PicoTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = timerColor,
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = {
+                        state.mrSummonPanelsToken++
+                        runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
+                    },
+                    size = IconButtonDefaults.Small,
+                    colors = IconButtonDefaults.iconButtonColors(
+                        containerColor = KitchenColors.GlassControlSubtle,
+                        contentColor = PicoTheme.colorScheme.labelPrimary,
+                    ),
                 ) {
                     Icon(
-                        painter = KitchenIcons.AlarmClock,
-                        contentDescription = null,
-                        modifier = Modifier.size(13.dp),
-                        tint = timerColor,
-                    )
-                    Text(
-                        text = TimeFormat.formatClock(topTimer.remainingSeconds),
-                        style = PicoTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = timerColor,
+                        painter = KitchenIcons.SummonEye,
+                        contentDescription = "召回面板",
+                        modifier = Modifier.size(14.dp),
                     )
                 }
             }
@@ -2398,7 +2926,9 @@ private fun MrPalmMiniHudContent(
             text = step.title,
             style = PicoTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
+            color = PicoTheme.colorScheme.labelPrimary,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
 
         Row(
@@ -2408,7 +2938,7 @@ private fun MrPalmMiniHudContent(
         ) {
             Button(
                 modifier = Modifier
-                    .weight(0.85f)
+                    .weight(0.8f)
                     .height(40.dp),
                 enabled = stepIndex > 0,
                 onClick = {
@@ -2428,34 +2958,46 @@ private fun MrPalmMiniHudContent(
                         modifier = Modifier.size(14.dp),
                     )
                 },
-            ) {
-                Text("上")
-            }
+            ) { Text("上") }
 
-            Button(
-                modifier = Modifier
-                    .weight(1.05f)
-                    .height(40.dp),
-                enabled = stepIndex < recipe.steps.lastIndex,
-                onClick = {
-                    state.moveGuideStep(+1)
-                    runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateSuccess) }
-                    onActionToast("掌心表盘 · 第 ${state.activeGuideStepIndex + 1} 步")
-                },
-                size = ButtonDefaults.Small,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = dishPalette.accent,
-                    contentColor = KitchenColors.InkDark,
-                ),
-                trailingIcon = {
-                    Icon(
-                        painter = KitchenIcons.ChevronRight,
-                        contentDescription = "下步",
-                        modifier = Modifier.size(14.dp),
-                    )
-                },
-            ) {
-                Text("下步", fontWeight = FontWeight.Bold)
+            if (isLastStep) {
+                Button(
+                    modifier = Modifier
+                        .weight(1.05f)
+                        .height(40.dp),
+                    onClick = {
+                        state.completeCurrentDishCheckIn()
+                        runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateSuccess) }
+                    },
+                    size = ButtonDefaults.Small,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = KitchenColors.SageBright,
+                        contentColor = KitchenColors.InkDark,
+                    ),
+                ) { Text("出锅", fontWeight = FontWeight.Bold) }
+            } else {
+                Button(
+                    modifier = Modifier
+                        .weight(1.05f)
+                        .height(40.dp),
+                    onClick = {
+                        state.moveGuideStep(+1)
+                        runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateSuccess) }
+                        onActionToast("掌心表盘 · 第 ${state.activeGuideStepIndex + 1} 步")
+                    },
+                    size = ButtonDefaults.Small,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = KitchenColors.PearlPrimary,
+                        contentColor = KitchenColors.InkDark,
+                    ),
+                    trailingIcon = {
+                        Icon(
+                            painter = KitchenIcons.ChevronRight,
+                            contentDescription = "下步",
+                            modifier = Modifier.size(14.dp),
+                        )
+                    },
+                ) { Text("下步", fontWeight = FontWeight.Bold) }
             }
 
             IconButton(
@@ -2477,59 +3019,57 @@ private fun MrPalmMiniHudContent(
                 )
             }
 
-            if (ringingTimer != null) {
-                Button(
-                    modifier = Modifier
-                        .weight(1.05f)
-                        .height(40.dp),
-                    onClick = {
-                        state.silenceAnyRingingAlarm(ringingTimer.id)
-                        runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateSuccess) }
-                        onActionToast("闹钟已停响")
-                    },
-                    size = ButtonDefaults.Small,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = KitchenColors.PearlPrimary,
-                        contentColor = KitchenColors.InkDark,
-                    ),
-                ) {
-                    Text("停响", fontWeight = FontWeight.Bold)
+            when {
+                ringingTimer != null -> {
+                    Button(
+                        modifier = Modifier
+                            .weight(1.0f)
+                            .height(40.dp),
+                        onClick = {
+                            state.silenceAnyRingingAlarm(ringingTimer.id)
+                            runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateSuccess) }
+                            onActionToast("闹钟已停响")
+                        },
+                        size = ButtonDefaults.Small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = KitchenColors.RoseAlert,
+                            contentColor = KitchenColors.InkDark,
+                        ),
+                    ) { Text("停响", fontWeight = FontWeight.Bold) }
                 }
-            } else if (topTimer != null) {
-                Button(
-                    modifier = Modifier
-                        .weight(1.05f)
-                        .height(40.dp),
-                    onClick = {
-                        state.adjustTimerSeconds(topTimer.id, 30)
-                        runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
-                        onActionToast("计时 +30s")
-                    },
-                    size = ButtonDefaults.Small,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = KitchenColors.GlassControlFill,
-                        contentColor = PicoTheme.colorScheme.labelPrimary,
-                    ),
-                ) {
-                    Text("+30s", fontWeight = FontWeight.SemiBold)
+                stepTimer != null -> {
+                    Button(
+                        modifier = Modifier
+                            .weight(1.0f)
+                            .height(40.dp),
+                        onClick = {
+                            state.adjustTimerSeconds(stepTimer.id, 60)
+                            runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
+                            onActionToast("本步计时 +1分")
+                        },
+                        size = ButtonDefaults.Small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = KitchenColors.GlassControlFill,
+                            contentColor = PicoTheme.colorScheme.labelPrimary,
+                        ),
+                    ) { Text("+1分", fontWeight = FontWeight.SemiBold) }
                 }
-            } else {
-                Button(
-                    modifier = Modifier
-                        .weight(1.05f)
-                        .height(40.dp),
-                    onClick = {
-                        state.startCurrentStepTimer()
-                        runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateSuccess) }
-                        onActionToast("已开始本步计时")
-                    },
-                    size = ButtonDefaults.Small,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = KitchenColors.GlassControlFill,
-                        contentColor = PicoTheme.colorScheme.labelPrimary,
-                    ),
-                ) {
-                    Text("开计", fontWeight = FontWeight.SemiBold)
+                else -> {
+                    Button(
+                        modifier = Modifier
+                            .weight(1.0f)
+                            .height(40.dp),
+                        onClick = {
+                            state.startCurrentStepTimer()
+                            runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateSuccess) }
+                            onActionToast("已开始本步计时")
+                        },
+                        size = ButtonDefaults.Small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = KitchenColors.GlassControlFill,
+                            contentColor = PicoTheme.colorScheme.labelPrimary,
+                        ),
+                    ) { Text("开计", fontWeight = FontWeight.SemiBold) }
                 }
             }
         }
@@ -2537,7 +3077,8 @@ private fun MrPalmMiniHudContent(
 }
 
 /**
- * Lightweight camera-attached gesture priming & confirmation pill; completely invisible when idle.
+ * Unified camera-attached HUD capsule (invisible when idle):
+ * Priority: 1) Active Ringing Alarm Alert, 2) Gesture Priming Bar, 3) Gesture Confirmation, 4) Global MR Toast + Undo.
  */
 @Composable
 private fun MrGestureFeedbackCapsule(
@@ -2545,54 +3086,130 @@ private fun MrGestureFeedbackCapsule(
     confirmBanner: Pair<String, Boolean>?,
     state: CookingStateHolder,
 ) {
-    if (confirmBanner == null && priming.kind == GesturePrimingKind.NONE) {
+    val ringingTimer = state.activeTimers.firstOrNull { it.isRinging }
+    val globalToast = state.statusBannerMessage
+
+    if (ringingTimer == null &&
+        confirmBanner == null &&
+        priming.kind == GesturePrimingKind.NONE &&
+        globalToast.isBlank()
+    ) {
         Box(modifier = Modifier.size(1.dp))
         return
     }
 
     val dishPalette = DishThemeExtractor.paletteFor(state.activeGuideRecipe)
-    val pillShape = RoundedCornerShape(999.dp)
+    val pillShape = RoundedCornerShape(KitchenRadii.Pill)
+
+    if (ringingTimer != null) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .backgroundMaterial(enable = true, style = Material.Regular, highlight = MaterialHighlight.Visible)
+                .mrReadablePill(cornerRadius = KitchenRadii.Pill, accentRim = KitchenColors.adaptiveRose())
+                .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    painter = KitchenIcons.TimerClock,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp),
+                    tint = KitchenColors.adaptiveRose(),
+                )
+                Text(
+                    text = "「${ringingTimer.label}」到点！竖大拇指或点此停响",
+                    style = PicoTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = PicoTheme.colorScheme.labelPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Button(
+                onClick = { state.acknowledgeTimerAlarm(ringingTimer.id) },
+                size = ButtonDefaults.Small,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = KitchenColors.PearlPrimary,
+                    contentColor = KitchenColors.InkDark,
+                ),
+            ) {
+                Text("停响", fontWeight = FontWeight.Bold)
+            }
+        }
+        return
+    }
+
     val accent = when {
-        confirmBanner != null -> if (confirmBanner.second) KitchenColors.adaptiveSage() else dishPalette.accent
+        confirmBanner != null -> if (confirmBanner.second) KitchenColors.adaptiveSage() else dishPalette.adaptiveTextColor()
         priming.kind == GesturePrimingKind.THUMBS_UP_NEXT -> KitchenColors.adaptiveSage()
-        else -> dishPalette.accent
+        priming.kind == GesturePrimingKind.PINKY_UP_PREV -> dishPalette.adaptiveTextColor()
+        priming.kind == GesturePrimingKind.THUMBS_UP_SILENCE_ALARM -> KitchenColors.adaptiveRose()
+        priming.kind != GesturePrimingKind.NONE -> dishPalette.adaptiveTextColor()
+        else -> KitchenColors.adaptiveIce()
     }
     val iconPainter = when {
         confirmBanner != null -> KitchenIcons.CheckMark
         priming.kind == GesturePrimingKind.THUMBS_UP_NEXT -> KitchenIcons.ThumbsUp
-        else -> KitchenIcons.HandGesture
+        priming.kind == GesturePrimingKind.THUMBS_UP_SILENCE_ALARM -> KitchenIcons.ThumbsUp
+        priming.kind != GesturePrimingKind.NONE -> KitchenIcons.HandGesture
+        else -> KitchenIcons.SparkleAi
     }
+    val displayText = confirmBanner?.first
+        ?: if (priming.kind != GesturePrimingKind.NONE) priming.label else globalToast
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(pillShape)
-            .backgroundMaterial(
-                enable = true,
-                style = Material.Regular,
-                highlight = MaterialHighlight.Visible,
-            )
-            .mrGlassSpecularOverlay(cornerRadius = 999.dp, accentRim = accent)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .backgroundMaterial(enable = true, style = Material.Regular, highlight = MaterialHighlight.Visible)
+            .mrReadablePill(cornerRadius = KitchenRadii.Pill, accentRim = accent)
+            .padding(horizontal = 15.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                painter = iconPainter,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = accent,
-            )
-            Text(
-                text = confirmBanner?.first ?: priming.label,
-                style = PicoTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = PicoTheme.colorScheme.labelPrimary,
-                maxLines = 1,
-            )
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    painter = iconPainter,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = accent,
+                )
+                Text(
+                    text = displayText,
+                    style = PicoTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = PicoTheme.colorScheme.labelPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (confirmBanner == null && priming.kind == GesturePrimingKind.NONE) {
+                val undoLbl = state.toastUndoLabel
+                if (undoLbl != null && state.toastUndoAction != null) {
+                    Button(
+                        onClick = { state.triggerToastUndo() },
+                        size = ButtonDefaults.Small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = KitchenColors.PearlPrimary,
+                            contentColor = KitchenColors.InkDark,
+                        ),
+                    ) { Text(undoLbl, fontWeight = FontWeight.SemiBold) }
+                }
+            }
         }
 
         if (confirmBanner == null && priming.kind != GesturePrimingKind.NONE) {
@@ -2615,97 +3232,24 @@ private fun MrGestureFeedbackCapsule(
     }
 }
 
-/**
- * Loads the studio-sculpted `mr_clock_timer.glb` (Tripo-V3.1, 22.6k tris, full PBR anodized aluminum + recessed dial)
- * scaled to a realistic 13.5cm countertop kitchen timer.
- */
-private suspend fun loadClockTimerGlb(rig: ClockBeaconRig) {
-    if (rig.loadedModelEntity != null) return
-    val model = runCatching {
-        Entity.loadSuspend(ASSET_CLOCK_GLB).also { loaded ->
-            loaded.components[TransformComponent::class.java]?.apply {
-                scaleVector = Vector3(0.135f, 0.135f, 0.135f)
-            }
-            loaded.createCollisionShapes(true)
-            loaded.enableLoadedHierarchyHits()
-        }
-    }.getOrNull() ?: return
-
-    rig.modelPivot.addChild(model)
-    rig.loadedModelEntity = model
-}
-
-/**
- * Updates a subtle grounded optical status ring beneath the designer clock ONLY while running/warning/ringing.
- */
-private fun updateClockStatusRing(rig: ClockBeaconRig, mode: ClockVisualMode) {
-    rig.statusRingEntity?.destroy(true)
-    rig.statusRingEntity = null
-    rig.loadedMode = mode
-    if (!mode.showRing) return
-
-    val ringMat = PhysicallyBasedMaterial.create(BlendingMode.TRANSPARENT).apply {
-        setBaseColor(Color4.fromLinearHex(mode.ringHex))
-        setOpacity(0.55f)
-        setRoughness(0.06f)
-        setEmissiveColor(Color4.fromLinearHex(mode.emissiveHex))
-    }
-    val ring = ModelEntity(MeshResource.createTorus(0.070f, 0.0028f), ringMat).apply {
-        setName("ClockStatusRing_${rig.slotIndex}")
-        components[TransformComponent::class.java]?.apply {
-            setPosition(Vector3(0f, -0.066f, 0f))
-            setEulerAngles(EulerAngles(90f, 0f, 0f))
-        }
-    }
-    rig.groupRoot.addChild(ring)
-    rig.statusRingEntity = ring
-}
-
-/**
- * Loads the studio-sculpted `mr_ingredient_bowl.glb` (Tripo-V3.1, 24.5k tris, Japanese stoneware + oak base + fresh ingredients)
- * scaled to a realistic 16.5cm countertop ceramic prep bowl.
- */
-private suspend fun loadIngredientBowlGlb(rig: IngredientBowlRig) {
-    if (rig.loadedModelEntity != null) return
-    val model = runCatching {
-        Entity.loadSuspend(ASSET_BOWL_GLB).also { loaded ->
-            loaded.components[TransformComponent::class.java]?.apply {
-                scaleVector = Vector3(0.165f, 0.165f, 0.165f)
-            }
-            loaded.createCollisionShapes(true)
-            loaded.enableLoadedHierarchyHits()
-        }
-    }.getOrNull() ?: return
-
-    rig.modelPivot.addChild(model)
-    rig.loadedModelEntity = model
-}
-
-private fun Entity.enableLoadedHierarchyHits() {
-    if (components.has(CollisionComponent::class.java)) {
-        components.set(InteractableComponent())
-        components.set(HoverEffectComponent())
-    }
-    getChildren().forEach { child -> child.enableLoadedHierarchyHits() }
-}
-
 private fun createOpticalCrystalGrabBar(
     barWidthMeters: Float,
     localOffset: Vector3,
 ): Entity {
-    val visualMesh = MeshResource.createBox(Vector3(barWidthMeters, 0.013f, 0.015f), 0.0065f)
+    val visualMesh = MeshResource.createBox(Vector3(barWidthMeters, 0.011f, 0.012f), 0.0055f)
     val mat = PhysicallyBasedMaterial.create(BlendingMode.TRANSPARENT).apply {
-        setBaseColor(Color4.fromLinearHex("EDF7FFFF"))
-        setOpacity(0.32f)
-        setRoughness(0.04f)
-        setMetallic(0.14f)
-        setEmissiveColor(Color4.fromLinearHex("223A4AFF"))
+        setBaseColor(Color4.fromLinearHex("E8EEF6FF"))
+        setOpacity(0.36f)
+        setRoughness(0.08f)
+        setMetallic(0.10f)
+        setEmissiveColor(Color4.fromLinearHex("1A2432FF"))
     }
     val barEntity = ModelEntity(visualMesh, mat).apply {
         setName("OpticalCrystalGrabHandle")
         components[TransformComponent::class.java]?.setPosition(localOffset)
     }
-    attachEnlargedPinchCollider(barEntity, Vector3(barWidthMeters + 0.08f, 0.075f, 0.085f))
+    // Compact collider strictly beneath the panel so it never intercepts bottom panel buttons
+    attachEnlargedPinchCollider(barEntity, Vector3(barWidthMeters + 0.06f, 0.055f, 0.045f))
     return barEntity
 }
 
@@ -2713,37 +3257,16 @@ private fun createWallDockLightRail(
     widthMeters: Float,
     localOffset: Vector3,
 ): Entity {
-    val mesh = MeshResource.createBox(Vector3(widthMeters, 0.005f, 0.006f), 0.0025f)
+    val mesh = MeshResource.createBox(Vector3(widthMeters, 0.004f, 0.005f), 0.002f)
     val mat = PhysicallyBasedMaterial.create(BlendingMode.TRANSPARENT).apply {
-        setBaseColor(Color4.fromLinearHex("74E4B0FF"))
-        setOpacity(0.58f)
-        setRoughness(0.06f)
-        setEmissiveColor(Color4.fromLinearHex("5CE2A4FF"))
+        setBaseColor(Color4.fromLinearHex("68D3A0FF"))
+        setOpacity(0.38f)
+        setRoughness(0.08f)
+        setEmissiveColor(Color4.fromLinearHex("42A878FF"))
     }
     return ModelEntity(mesh, mat).apply {
         setName("WallDockOpticalRail")
         components[TransformComponent::class.java]?.setPosition(localOffset)
-        enabled = false
-    }
-}
-
-private fun createCountertopContactHaloRing(
-    outerRadius: Float = 0.084f,
-    yOffset: Float = -0.055f,
-): Entity {
-    val torus = MeshResource.createTorus(outerRingRadius = outerRadius, innerRingRadius = 0.0038f)
-    val mat = PhysicallyBasedMaterial.create(BlendingMode.TRANSPARENT).apply {
-        setBaseColor(Color4.fromLinearHex("74E4B0FF"))
-        setOpacity(0.52f)
-        setRoughness(0.05f)
-        setEmissiveColor(Color4.fromLinearHex("48D89AFF"))
-    }
-    return ModelEntity(torus, mat).apply {
-        setName("CountertopContactHaloRing")
-        components[TransformComponent::class.java]?.apply {
-            setPosition(Vector3(0f, yOffset, 0f))
-            setEulerAngles(EulerAngles(90f, 0f, 0f))
-        }
         enabled = false
     }
 }
@@ -2757,25 +3280,4 @@ private fun attachEnlargedPinchCollider(entity: Entity, fullExtentsMeters: Vecto
     )
     entity.components.set(InteractableComponent())
     entity.components.set(HoverEffectComponent())
-}
-
-private fun computePlaneNormal(orientation: PlaneOrientation, q: Quat): Vector3 {
-    if (orientation == PlaneOrientation.HORIZONTAL_UPWARD) {
-        return Vector3(0f, 1f, 0f)
-    }
-    val localAxis = if (orientation == PlaneOrientation.VERTICAL) Vector3(0f, 0f, 1f) else Vector3(0f, 1f, 0f)
-    val ux = q.x
-    val uy = q.y
-    val uz = q.z
-    val s = q.w
-    val dotUV = ux * localAxis.x + uy * localAxis.y + uz * localAxis.z
-    val dotUU = ux * ux + uy * uy + uz * uz
-    val cx = uy * localAxis.z - uz * localAxis.y
-    val cy = uz * localAxis.x - ux * localAxis.z
-    val cz = ux * localAxis.y - uy * localAxis.x
-    return Vector3(
-        2f * dotUV * ux + (s * s - dotUU) * localAxis.x + 2f * s * cx,
-        2f * dotUV * uy + (s * s - dotUU) * localAxis.y + 2f * s * cy,
-        2f * dotUV * uz + (s * s - dotUU) * localAxis.z + 2f * s * cz,
-    )
 }

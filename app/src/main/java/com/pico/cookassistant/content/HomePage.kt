@@ -2,8 +2,6 @@ package com.pico.cookassistant.content
 
 import android.app.Activity
 import android.content.pm.PackageManager
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,16 +10,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -31,17 +25,17 @@ import com.pico.cookassistant.domain.TimeFormat
 import com.pico.cookassistant.ui.CookingSession
 import com.pico.cookassistant.ui.CookingStateHolder
 import com.pico.cookassistant.ui.MainNavTab
-import com.pico.cookassistant.ui.SideWingMode
+import com.pico.cookassistant.ui.components.CookingCompletionOverlayCard
+import com.pico.cookassistant.ui.components.CookingPausedOverlayCard
 import com.pico.cookassistant.ui.components.KitchenSideWingCabin
 import com.pico.cookassistant.ui.screens.CookingGuideScreen
-import com.pico.cookassistant.ui.screens.PrepChecklistScreen
+import com.pico.cookassistant.ui.screens.KitchenPrepWingCabin
 import com.pico.cookassistant.ui.screens.RecipeHubScreen
 import com.pico.cookassistant.ui.screens.SettingsScreen
-import com.pico.cookassistant.ui.screens.TimersScreen
-import com.pico.cookassistant.ui.theme.DishThemeExtractor
 import com.pico.cookassistant.ui.theme.GlassSurfaceTone
 import com.pico.cookassistant.ui.theme.KitchenColors
 import com.pico.cookassistant.ui.theme.KitchenIcons
+import com.pico.cookassistant.ui.theme.KitchenRadii
 import com.pico.cookassistant.ui.theme.liquidGlassSurface
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonDefaults
@@ -49,17 +43,15 @@ import com.pico.spatial.ui.design.Icon
 import com.pico.spatial.ui.design.NumberBadge
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
-import com.pico.spatial.ui.design.ToggleIconButton
-import com.pico.spatial.ui.design.ToggleIconButtonDefaults
 import com.pico.spatial.ui.design.windows.AlertDialog
+import com.pico.spatial.ui.design.windows.Sheet
 import com.pico.spatial.ui.design.windows.Subwindow
 import com.pico.spatial.ui.design.windows.SubwindowPlacement
 import com.pico.spatial.ui.design.windows.TabBar
-import com.pico.spatial.ui.design.windows.Toolbar
-import com.pico.spatial.ui.design.windows.ToolbarDefaults
 import com.pico.spatial.ui.foundation.geometry.DpOffset3D
 import com.pico.spatial.ui.foundation.geometry.Rotation3D
 import com.pico.spatial.ui.foundation.geometry.RotationAxis3D
+import com.pico.spatial.ui.foundation.layout.zOffset
 import com.pico.spatial.ui.platform.ability.UpperLimbRenderMode
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import com.pico.spatial.ui.platform.containers.OpenStageResult
@@ -79,19 +71,6 @@ fun WindowContainerScope.HomePage() {
     val navigator = LocalSpatialNavigator.current
     val scope = rememberCoroutineScope()
 
-    // Smooth dish-adaptive ambient frosted glass tint driven by the active dish's real color
-    val activePalette = DishThemeExtractor.paletteFor(state.activeGuideRecipe)
-    val targetWash = if (state.activeGuideRecipe != null) {
-        activePalette.ambientWash
-    } else {
-        Color.Transparent
-    }
-    val animatedAmbientWash by animateColorAsState(
-        targetValue = targetWash,
-        animationSpec = tween(durationMillis = 650),
-        label = "DishAmbientGlassWash",
-    )
-
     val openKitchenMrStage: () -> Unit = {
         if (ContextCompat.checkSelfPermission(context, SPATIAL_DATA_PERMISSION) !=
             PackageManager.PERMISSION_GRANTED
@@ -100,11 +79,10 @@ fun WindowContainerScope.HomePage() {
                 ActivityCompat.requestPermissions(act, arrayOf(SPATIAL_DATA_PERMISSION), REQ_CODE_MR)
             }
         }
-        // Automatically ensure an active dish when entering MR with an empty menu
         state.ensureActiveRecipeForMr()
-        // Pause main window playback IMMEDIATELY before opening Stage so zero double audio ever occurs
         state.isInMrStage = true
         state.isSideWingExpanded = false
+        state.isPrepWingExpanded = false
         scope.launch {
             val result = navigator.openStage(
                 KITCHEN_MR_STAGE_ID,
@@ -119,14 +97,28 @@ fun WindowContainerScope.HomePage() {
         }
     }
 
-    // 1. Floating external spatial TabBar
+    // 1. Floating external spatial TabBar (4 destinations)
     KitchenFloatingTabBar(state = state)
 
-    // 2. Right-wing 14° Y-axis inward-tilted Subwindow (Floating Today Menu Checklist + Interactive Timer)
+    // 2A. Left-wing 14° Y-axis inward-tilted Subwindow (Detached Ingredient Checklist Sidebar)
+    if (state.isPrepWingExpanded && !state.isInMrStage) {
+        Subwindow(
+            placement = SubwindowPlacement.Left,
+            offset = DpOffset3D(-28.dp, 0.dp, 0.dp),
+            rotation3D = Rotation3D(14f, RotationAxis3D.Y),
+        ) {
+            KitchenPrepWingCabin(
+                state = state,
+                onClose = { state.isPrepWingExpanded = false },
+            )
+        }
+    }
+
+    // 2B. Right-wing 14° Y-axis inward-tilted Subwindow (Floating Interactive Timer)
     if (state.isSideWingExpanded && !state.isInMrStage) {
         Subwindow(
             placement = SubwindowPlacement.Right,
-            offset = DpOffset3D(26.dp, 0.dp, 0.dp),
+            offset = DpOffset3D(28.dp, 0.dp, 0.dp),
             rotation3D = Rotation3D(-14f, RotationAxis3D.Y),
         ) {
             KitchenSideWingCabin(
@@ -136,66 +128,48 @@ fun WindowContainerScope.HomePage() {
         }
     }
 
-    // 3. Bottom floating hand-gesture Toolbar
-    KitchenBottomToolbar(
-        state = state,
-        onEnterMrStage = openKitchenMrStage,
-    )
-
-    // Main native PICO OS 6 3D frosted-glass window (single unified glass body, zero duplicate outer frame)
+    // Main native PICO OS 6 3D frosted-glass window (clean system material, zero redundant overlays)
     Box(
         modifier = Modifier
             .windowConstraints(
-                minWidth = 860.dp,
+                minWidth = 920.dp,
                 minHeight = 560.dp,
-                maxWidth = 1440.dp,
-                maxHeight = 960.dp,
+                maxWidth = 1360.dp,
+                maxHeight = 840.dp,
             )
-            .fillMaxSize()
-            .drawBehind {
-                // Whisper-subtle volumetric dish-adaptive ambient refraction wash across the native window glass
-                if (animatedAmbientWash.alpha > 0.005f) {
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                animatedAmbientWash,
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.22f, size.height * 0.12f),
-                            radius = size.maxDimension * 0.82f,
-                        ),
-                    )
-                }
-            },
+            .fillMaxSize(),
     ) {
-        when (MainNavTab.entries[state.selectedTabIndex]) {
-            MainNavTab.RECIPES -> RecipeHubScreen(state = state)
-            MainNavTab.PREP -> PrepChecklistScreen(state = state)
+        when (MainNavTab.entries[state.selectedTabIndex.coerceIn(0, MainNavTab.entries.lastIndex)]) {
+            MainNavTab.RECIPES -> RecipeHubScreen(
+                state = state,
+                onEnterMrWorkspace = openKitchenMrStage,
+            )
             MainNavTab.GUIDE -> CookingGuideScreen(
                 state = state,
                 onEnterMrWorkspace = openKitchenMrStage,
             )
-            MainNavTab.TIMELINE -> TimersScreen(state = state)
-            MainNavTab.SETTINGS -> SettingsScreen(state = state)
+            MainNavTab.SETTINGS -> SettingsScreen(
+                state = state,
+                onEnterMrWorkspace = openKitchenMrStage,
+            )
         }
 
         if (state.statusBannerMessage.isNotBlank()) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 18.dp),
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 16.dp)
+                    .zOffset { 16f },
             ) {
                 Row(
                     modifier = Modifier
-                        .widthIn(max = 540.dp)
+                        .widthIn(max = 580.dp)
                         .liquidGlassSurface(
-                            elevationZ = 24f,
-                            cornerRadius = 999.dp,
+                            elevationZ = 14f,
+                            cornerRadius = KitchenRadii.Pill,
                             tone = GlassSurfaceTone.ELEVATED,
-                            interactiveHover = true,
                         )
-                        .clickable { state.dismissToast() }
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                        .padding(start = 18.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -204,10 +178,32 @@ fun WindowContainerScope.HomePage() {
                         style = PicoTheme.typography.bodySmall,
                         color = PicoTheme.colorScheme.labelPrimary,
                     )
+                    val undoLabel = state.toastUndoLabel
+                    if (undoLabel != null && state.toastUndoAction != null) {
+                        Button(
+                            onClick = { state.triggerToastUndo() },
+                            size = ButtonDefaults.Small,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = KitchenColors.PearlPrimary,
+                                contentColor = KitchenColors.InkDark,
+                            ),
+                            leadingIcon = {
+                                Icon(
+                                    painter = KitchenIcons.UndoArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            },
+                        ) {
+                            Text(undoLabel, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                     Icon(
                         painter = KitchenIcons.CloseCross,
                         contentDescription = "关闭提示",
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clickable { state.dismissToast() },
                         tint = PicoTheme.colorScheme.labelSecondary,
                     )
                 }
@@ -215,8 +211,40 @@ fun WindowContainerScope.HomePage() {
         }
     }
 
+    // Global Cooking Pause Sheet
+    if (state.isCookingSessionPaused && !state.isInMrStage) {
+        Sheet(
+            modifier = Modifier.width(520.dp),
+            onDismissRequest = { state.resumeCookingSession() },
+            title = { Text("暂停烹饪", fontWeight = FontWeight.Bold) },
+        ) {
+            CookingPausedOverlayCard(
+                state = state,
+                inMrStage = false,
+                onExitAction = { state.exitCookingToRecipes() },
+            )
+        }
+    }
+
+    // Cooking Completion Summary Sheet
+    val completedRecord = state.completedSummaryRecord
+    if (completedRecord != null && !state.isInMrStage) {
+        Sheet(
+            modifier = Modifier.width(560.dp),
+            onDismissRequest = { state.dismissCompletedSummary() },
+            title = { Text("烹饪完成", fontWeight = FontWeight.Bold) },
+        ) {
+            CookingCompletionOverlayCard(
+                record = completedRecord,
+                state = state,
+                inMrStage = false,
+            )
+        }
+    }
+
+    // Timer Ringing AlertDialog
     val alertEvent = state.activeAlertDialogEvent
-    if (alertEvent != null) {
+    if (alertEvent != null && !state.isInMrStage) {
         AlertDialog(
             onDismissRequest = { state.acknowledgeTimerAlarm(alertEvent.timerId) },
             title = {
@@ -226,7 +254,7 @@ fun WindowContainerScope.HomePage() {
                     } else {
                         "计时到点"
                     },
-                    color = KitchenColors.RoseAlert,
+                    color = KitchenColors.adaptiveRose(),
                     fontWeight = FontWeight.Bold,
                 )
             },
@@ -273,16 +301,16 @@ fun WindowContainerScope.HomePage() {
 private fun KitchenFloatingTabBar(state: CookingStateHolder) {
     val icons = listOf(
         KitchenIcons.RecipeBook,
-        KitchenIcons.Checklist,
         KitchenIcons.ChefPot,
-        KitchenIcons.TimerClock,
         KitchenIcons.SettingsGear,
     )
-    val badgeCount = state.activeTimerCountBadge
+    val selectedTab = state.selectedTabIndex.coerceIn(0, MainNavTab.entries.lastIndex)
+    val timerBadgeCount = state.activeTimerCountBadge
+
     TabBar {
         MainNavTab.entries.forEachIndexed { idx, tab ->
             item(
-                selected = state.selectedTabIndex == idx,
+                selected = selectedTab == idx,
                 onClick = { state.selectedTabIndex = idx },
                 mainContent = {
                     Icon(
@@ -291,97 +319,12 @@ private fun KitchenFloatingTabBar(state: CookingStateHolder) {
                         modifier = Modifier.size(22.dp),
                     )
                 },
-                badge = if (tab == MainNavTab.TIMELINE && badgeCount > 0) {
-                    { NumberBadge(number = badgeCount) }
+                badge = if (tab == MainNavTab.GUIDE && timerBadgeCount > 0) {
+                    { NumberBadge(number = timerBadgeCount) }
                 } else {
                     null
                 },
                 supportContent = { Text(tab.title) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun KitchenBottomToolbar(
-    state: CookingStateHolder,
-    onEnterMrStage: () -> Unit,
-) {
-    val transparentBtnColors = ButtonDefaults.buttonColors(
-        containerColor = Color.Transparent,
-        contentColor = PicoTheme.colorScheme.labelPrimary,
-    )
-    val activeWingBtnColors = ButtonDefaults.buttonColors(
-        containerColor = KitchenColors.GlassControlFill,
-        contentColor = PicoTheme.colorScheme.labelPrimary,
-    )
-    val toggleColors = ToggleIconButtonDefaults.toggleIconButtonColors(
-        uncheckedContainerColor = Color.Transparent,
-        uncheckedContentColor = PicoTheme.colorScheme.labelSecondary,
-        checkedContainerColor = KitchenColors.GlassControlFill,
-        checkedContentColor = PicoTheme.colorScheme.labelPrimary,
-    )
-
-    val sideWingActive = state.isSideWingExpanded
-
-    Toolbar(
-        contentConfiguration = ToolbarDefaults.contentConfiguration(),
-        supportingConfiguration = ToolbarDefaults.supportingConfiguration(
-            backgroundColor = KitchenColors.PearlPrimary,
-        ),
-        supportingContent = {
-            Button(
-                onClick = onEnterMrStage,
-                size = ButtonDefaults.Regular,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.Transparent,
-                    contentColor = KitchenColors.InkDark,
-                ),
-                leadingIcon = {
-                    Icon(
-                        painter = KitchenIcons.SpatialCube,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                },
-            ) {
-                Text("MR 实景", fontWeight = FontWeight.SemiBold)
-            }
-        },
-    ) {
-        Button(
-            onClick = {
-                if (sideWingActive) {
-                    state.isSideWingExpanded = false
-                } else {
-                    state.sideWingMode = SideWingMode.MENU
-                    state.isSideWingExpanded = true
-                }
-            },
-            size = ButtonDefaults.Regular,
-            colors = if (sideWingActive) activeWingBtnColors else transparentBtnColors,
-            leadingIcon = {
-                Icon(
-                    painter = KitchenIcons.MenuList,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-            },
-        ) {
-            val count = state.selectedRecipes.size
-            Text(if (count > 0) "今日清单 ($count)" else "今日清单")
-        }
-
-        ToggleIconButton(
-            checked = state.isSoundAlertEnabled,
-            onCheckedChange = { state.toggleSoundEnabled(it) },
-            size = ToggleIconButtonDefaults.Regular,
-            colors = toggleColors,
-        ) {
-            Icon(
-                painter = KitchenIcons.SoundWave,
-                contentDescription = if (state.isSoundAlertEnabled) "提示音已开启" else "提示音已静音",
-                modifier = Modifier.size(20.dp),
             )
         }
     }

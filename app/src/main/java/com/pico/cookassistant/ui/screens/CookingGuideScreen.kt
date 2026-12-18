@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -28,28 +27,38 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pico.cookassistant.data.local.SampleRecipes
+import com.pico.cookassistant.domain.StepIngredientMatcher
 import com.pico.cookassistant.domain.TimeFormat
 import com.pico.cookassistant.domain.model.StepActivityType
 import com.pico.cookassistant.domain.scheduler.CookingScheduler
+import com.pico.cookassistant.domain.timer.TimerRiskStatus
 import com.pico.cookassistant.ui.CookingStateHolder
 import com.pico.cookassistant.ui.MainNavTab
 import com.pico.cookassistant.ui.components.CustomTimerPickerSheet
+import com.pico.cookassistant.ui.components.KitchenMrEntryButton
+import com.pico.cookassistant.ui.components.KitchenPrepSidebarButton
+import com.pico.cookassistant.ui.components.KitchenTimerSidebarButton
 import com.pico.cookassistant.ui.components.StepVisualCard
 import com.pico.cookassistant.ui.theme.DishThemeExtractor
 import com.pico.cookassistant.ui.theme.GlassSurfaceTone
 import com.pico.cookassistant.ui.theme.KitchenColors
 import com.pico.cookassistant.ui.theme.KitchenIcons
+import com.pico.cookassistant.ui.theme.KitchenRadii
 import com.pico.cookassistant.ui.theme.liquidGlassSurface
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonChip
 import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.CircularProgressIndicator
 import com.pico.spatial.ui.design.Icon
+import com.pico.spatial.ui.design.IconButton
+import com.pico.spatial.ui.design.IconButtonDefaults
 import com.pico.spatial.ui.design.LinearProgressIndicator
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Slider
+import com.pico.spatial.ui.design.SymbolicCircularProgressIndicator
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.TextField
 import com.pico.spatial.ui.design.TitleAlignment
@@ -75,7 +84,21 @@ fun CookingGuideScreen(
             TitleBar(
                 modifier = Modifier.fillMaxWidth(),
                 titleAlignment = TitleAlignment.Center,
-                title = { Text("空间跟做", fontWeight = FontWeight.Bold) },
+                leadingGap = 12.dp,
+                trailingGap = 8.dp,
+                leadingActions = { KitchenPrepSidebarButton(state = state) },
+                title = {
+                    Text(
+                        text = "跟做",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                trailingActions = {
+                    KitchenTimerSidebarButton(state = state)
+                    KitchenMrEntryButton(onEnterMrWorkspace = onEnterMrWorkspace)
+                },
             )
             Box(
                 modifier = Modifier
@@ -86,10 +109,9 @@ fun CookingGuideScreen(
             ) {
                 Column(
                     modifier = Modifier
-                        .width(440.dp)
+                        .width(460.dp)
                         .liquidGlassSurface(
-                            elevationZ = 10f,
-                            cornerRadius = 26.dp,
+                            cornerRadius = KitchenRadii.Card,
                             tone = GlassSurfaceTone.STANDARD,
                         )
                         .padding(32.dp),
@@ -102,7 +124,7 @@ fun CookingGuideScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "先去「菜谱」画廊挑选一道想做的菜，或搜索导入 B站实操教程即可开始空间跟做。",
+                        text = "先去「菜谱库」挑选一道想做的菜，或搜索导入 B站 / 图文教程即可开始空间跟做。",
                         style = PicoTheme.typography.bodyMediumMultiline,
                         color = PicoTheme.colorScheme.labelSecondary,
                     )
@@ -114,7 +136,7 @@ fun CookingGuideScreen(
                             contentColor = KitchenColors.InkDark,
                         ),
                     ) {
-                        Text("去菜谱画廊挑菜", fontWeight = FontWeight.SemiBold)
+                        Text("去菜谱库挑菜", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -128,38 +150,52 @@ fun CookingGuideScreen(
     val dishPalette = DishThemeExtractor.paletteFor(recipe)
     val animatedDishAccent by animateColorAsState(
         targetValue = dishPalette.accent,
-        animationSpec = tween(durationMillis = 600),
+        animationSpec = tween(durationMillis = 550),
         label = "GuideDishAccent",
     )
     val animatedTextAccent by animateColorAsState(
         targetValue = dishPalette.adaptiveTextColor(),
-        animationSpec = tween(durationMillis = 600),
+        animationSpec = tween(durationMillis = 550),
         label = "GuideTextAccent",
     )
 
     var userTimerSeconds by remember(recipe.id, stepIndex, step.durationSeconds) {
         mutableIntStateOf(step.durationSeconds.coerceIn(10, 1800))
     }
+    val stepIngredients = remember(recipe.id, stepIndex) {
+        StepIngredientMatcher.matchForStep(recipe, step)
+    }
+    val existingStepTimer = state.findTimerForStep(recipe.id, step.index)
 
     Column(modifier = Modifier.fillMaxSize()) {
         TitleBar(
             modifier = Modifier.fillMaxWidth(),
             titleAlignment = TitleAlignment.Center,
+            leadingGap = 12.dp,
+            trailingGap = 8.dp,
+            leadingActions = { KitchenPrepSidebarButton(state = state) },
             title = {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(recipe.title, fontWeight = FontWeight.Bold)
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
-                        text = "步骤 ${stepIndex + 1} / ${recipe.steps.size} · 预计还剩 ${TimeFormat.formatHumanDuration(remSec)}",
+                        text = recipe.title,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "第 ${stepIndex + 1}/${recipe.steps.size} 步 · 预计还剩 ${TimeFormat.formatHumanDuration(remSec)}",
                         style = PicoTheme.typography.bodySmall,
                         color = animatedTextAccent,
                         fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             },
             trailingActions = {
                 Button(
                     onClick = { showEquipmentSheet = true },
-                    size = ButtonDefaults.Regular,
+                    size = ButtonDefaults.Small,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = KitchenColors.GlassControlSubtle,
                         contentColor = PicoTheme.colorScheme.labelPrimary,
@@ -176,7 +212,7 @@ fun CookingGuideScreen(
                 }
                 Button(
                     onClick = { showCopilotSheet = true },
-                    size = ButtonDefaults.Regular,
+                    size = ButtonDefaults.Small,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = KitchenColors.GlassControlFill,
                         contentColor = PicoTheme.colorScheme.labelPrimary,
@@ -185,29 +221,14 @@ fun CookingGuideScreen(
                         Icon(
                             painter = KitchenIcons.SparkleAi,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                     },
                 ) {
                     Text("AI 大厨")
                 }
-                Button(
-                    onClick = onEnterMrWorkspace,
-                    size = ButtonDefaults.Regular,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = KitchenColors.PearlPrimary,
-                        contentColor = KitchenColors.InkDark,
-                    ),
-                    leadingIcon = {
-                        Icon(
-                            painter = KitchenIcons.SpatialCube,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                ) {
-                    Text("MR 实景", fontWeight = FontWeight.SemiBold)
-                }
+                KitchenTimerSidebarButton(state = state)
+                KitchenMrEntryButton(onEnterMrWorkspace = onEnterMrWorkspace)
             },
         )
 
@@ -216,25 +237,24 @@ fun CookingGuideScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 32.dp, end = 32.dp, top = 0.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+                .padding(start = 32.dp, end = 32.dp, top = 0.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (state.isRecalibratingTiming) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .liquidGlassSurface(
-                            elevationZ = 12f,
-                            cornerRadius = 18.dp,
+                            cornerRadius = KitchenRadii.Inner,
                             tone = GlassSurfaceTone.ACCENT_ICE,
                         )
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     CircularProgressIndicator()
                     Text(
-                        text = "AI 正在结合「${state.equipmentProfile.shortSummary}」重新校准本菜参考时长…",
+                        text = "AI 正在结合「${state.equipmentProfile.shortSummary}」重算参考时长…",
                         style = PicoTheme.typography.bodyMedium,
                     )
                 }
@@ -242,30 +262,28 @@ fun CookingGuideScreen(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalAlignment = Alignment.Top,
             ) {
+                // Left Media & Step Navigation Column
                 Column(
-                    modifier = Modifier.weight(1.04f),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.weight(1.05f),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     StepVisualCard(
                         recipe = recipe,
                         step = step,
                         state = state,
-                        videoHeight = 290.dp,
-                        // Strictly pause main-window video whenever MR Stage is active!
-                        isPlaybackActive = !state.isInMrStage,
+                        videoHeight = 256.dp,
+                        isPlaybackActive = !state.isInMrStage && !state.isCookingSessionPaused,
                     )
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .liquidGlassSurface(
-                                elevationZ = 5f,
-                                cornerRadius = 18.dp,
+                                cornerRadius = KitchenRadii.Inner,
                                 tone = GlassSurfaceTone.STANDARD,
-                                customAccent = animatedDishAccent,
                             )
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -292,18 +310,18 @@ fun CookingGuideScreen(
                     }
                 }
 
-                // Elevated Dish-Adaptive 3D Crystal Step Card
+                // Right Primary Step Focus Card (compact, high-clarity, always reachable CTA)
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .liquidGlassSurface(
-                            elevationZ = 14f,
-                            cornerRadius = 26.dp,
+                            elevationZ = 8f,
+                            cornerRadius = KitchenRadii.Panel,
                             tone = GlassSurfaceTone.ELEVATED,
                             customAccent = animatedDishAccent,
                         )
-                        .padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     val stepProgress = ((stepIndex + 1).toFloat() / recipe.steps.size.coerceAtLeast(1).toFloat())
                         .coerceIn(0f, 1f)
@@ -315,26 +333,36 @@ fun CookingGuideScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Row(
-                            modifier = Modifier
-                                .background(
-                                    if (isPassive) KitchenColors.SageGlow else animatedDishAccent.copy(alpha = 0.20f),
-                                    RoundedCornerShape(999.dp),
-                                )
-                                .padding(horizontal = 12.dp, vertical = 5.dp),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(
-                                painter = if (isPassive) KitchenIcons.TimerClock else KitchenIcons.Flame,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = if (isPassive) KitchenColors.adaptiveSage() else animatedTextAccent,
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .background(
+                                        if (isPassive) KitchenColors.SageGlow else KitchenColors.ChampagneSoft,
+                                        RoundedCornerShape(KitchenRadii.Pill),
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    painter = if (isPassive) KitchenIcons.TimerClock else KitchenIcons.Flame,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = if (isPassive) KitchenColors.adaptiveSage() else KitchenColors.adaptiveAmber(),
+                                )
+                                Text(
+                                    text = step.heatLevel,
+                                    style = PicoTheme.typography.labelSmall,
+                                    color = if (isPassive) KitchenColors.adaptiveSage() else KitchenColors.adaptiveAmber(),
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
                             Text(
-                                text = step.heatLevel,
-                                style = PicoTheme.typography.labelSmall,
-                                color = if (isPassive) KitchenColors.adaptiveSage() else animatedTextAccent,
-                                fontWeight = FontWeight.SemiBold,
+                                text = if (isPassive) "焖煮等待" else "灶前操作",
+                                style = PicoTheme.typography.bodyTiny,
+                                color = PicoTheme.colorScheme.labelSecondary,
                             )
                         }
 
@@ -357,112 +385,278 @@ fun CookingGuideScreen(
                         color = PicoTheme.colorScheme.labelPrimary,
                     )
 
+                    // Inline Step Ingredient & Dosage Strip
+                    if (stepIngredients.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            stepIngredients.forEach { ing ->
+                                Row(
+                                    modifier = Modifier
+                                        .background(
+                                            KitchenColors.GlassControlSubtle,
+                                            RoundedCornerShape(KitchenRadii.Pill),
+                                        )
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = ing.name,
+                                        style = PicoTheme.typography.labelSmall,
+                                        color = PicoTheme.colorScheme.labelPrimary,
+                                    )
+                                    Text(
+                                        text = ing.amount,
+                                        style = PicoTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = animatedTextAccent,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Text(
                         text = step.instruction,
                         style = PicoTheme.typography.bodyLargeMultiline,
                         color = PicoTheme.colorScheme.labelPrimary,
                     )
 
-                    // Interactive hand-draggable Slider + steppers + precision wheel timer tray
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .liquidGlassSurface(
-                                elevationZ = 6f,
-                                cornerRadius = 18.dp,
-                                tone = GlassSurfaceTone.RECESSED,
-                            )
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    // Safety & Technique Callout
+                    if (step.safetyTip.isNotBlank()) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    KitchenColors.ChampagneSoft,
+                                    RoundedCornerShape(KitchenRadii.Inner),
+                                )
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = "自由定时",
-                                style = PicoTheme.typography.labelMedium,
-                                color = PicoTheme.colorScheme.labelSecondary,
+                            Icon(
+                                painter = KitchenIcons.ShieldAlert,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = KitchenColors.adaptiveAmber(),
                             )
                             Text(
-                                text = TimeFormat.formatClock(userTimerSeconds),
-                                style = PicoTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = animatedTextAccent,
-                            )
-                            Button(
-                                onClick = { showTimerSheet = true },
-                                size = ButtonDefaults.Small,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = KitchenColors.GlassControlSubtle,
-                                    contentColor = PicoTheme.colorScheme.labelPrimary,
-                                ),
-                            ) {
-                                Text("滚轮精调")
-                            }
-                        }
-
-                        Slider(
-                            value = userTimerSeconds.coerceAtMost(1800).toFloat(),
-                            onValueChange = { raw ->
-                                userTimerSeconds = ((raw / 10f).roundToInt() * 10).coerceIn(10, 1800)
-                            },
-                            valueRange = 10f..1800f,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            listOf(
-                                -60 to "-1分",
-                                -10 to "-10s",
-                                +10 to "+10s",
-                                +60 to "+1分",
-                            ).forEach { (delta, label) ->
-                                Button(
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { userTimerSeconds = (userTimerSeconds + delta).coerceIn(10, 3600) },
-                                    size = ButtonDefaults.Small,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = KitchenColors.GlassControlFill,
-                                        contentColor = PicoTheme.colorScheme.labelPrimary,
-                                    ),
-                                ) { Text(label) }
-                            }
-                        }
-
-                        Button(
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = { state.startCurrentStepTimer(durationOverrideSeconds = userTimerSeconds) },
-                            size = ButtonDefaults.Regular,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = KitchenColors.PearlPrimary,
-                                contentColor = KitchenColors.InkDark,
-                            ),
-                            leadingIcon = {
-                                Icon(
-                                    painter = KitchenIcons.TimerClock,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            },
-                        ) {
-                            Text(
-                                text = "开始计时 · ${TimeFormat.formatClock(userTimerSeconds)}",
-                                fontWeight = FontWeight.SemiBold,
+                                text = step.safetyTip,
+                                style = PicoTheme.typography.bodySmall,
+                                color = PicoTheme.colorScheme.labelPrimary,
                             )
                         }
                     }
 
+                    // Step Timer Module (spacious interactive slider or live dial)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlassSurface(
+                                cornerRadius = KitchenRadii.Inner,
+                                tone = GlassSurfaceTone.RECESSED,
+                            )
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (existingStepTimer != null) {
+                            val timerAccent = when {
+                                existingStepTimer.isRinging || existingStepTimer.status == TimerRiskStatus.OVERTIME -> KitchenColors.adaptiveRose()
+                                existingStepTimer.isWarningSoon -> KitchenColors.adaptiveAmber()
+                                else -> KitchenColors.adaptiveSage()
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    SymbolicCircularProgressIndicator(
+                                        progress = { existingStepTimer.progressFraction },
+                                        progressSymbol = {
+                                            Text(
+                                                text = "${(existingStepTimer.progressFraction * 100).toInt()}%",
+                                                style = PicoTheme.typography.bodyTiny,
+                                            )
+                                        },
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = TimeFormat.formatClock(existingStepTimer.remainingSeconds),
+                                            style = PicoTheme.typography.headlineSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = timerAccent,
+                                        )
+                                        Text(
+                                            text = existingStepTimer.label,
+                                            style = PicoTheme.typography.bodySmall,
+                                            color = PicoTheme.colorScheme.labelSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (existingStepTimer.isRinging) {
+                                        Button(
+                                            onClick = { state.acknowledgeTimerAlarm(existingStepTimer.id) },
+                                            size = ButtonDefaults.Small,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = KitchenColors.PearlPrimary,
+                                                contentColor = KitchenColors.InkDark,
+                                            ),
+                                        ) { Text("我知道了", fontWeight = FontWeight.SemiBold) }
+                                    } else {
+                                        Button(
+                                            onClick = { state.togglePauseTimer(existingStepTimer.id) },
+                                            size = ButtonDefaults.Small,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = KitchenColors.GlassControlFill,
+                                                contentColor = PicoTheme.colorScheme.labelPrimary,
+                                            ),
+                                        ) { Text(if (existingStepTimer.status == TimerRiskStatus.PAUSED) "继续" else "暂停") }
+                                    }
+                                    Button(
+                                        onClick = { state.adjustTimerSeconds(existingStepTimer.id, +60) },
+                                        size = ButtonDefaults.Small,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = KitchenColors.GlassControlFill,
+                                            contentColor = PicoTheme.colorScheme.labelPrimary,
+                                        ),
+                                    ) { Text("+1分") }
+                                    IconButton(
+                                        onClick = { state.removeTimer(existingStepTimer.id) },
+                                        size = IconButtonDefaults.Small,
+                                        colors = IconButtonDefaults.iconButtonColors(
+                                            containerColor = KitchenColors.GlassControlSubtle,
+                                            contentColor = PicoTheme.colorScheme.labelSecondary,
+                                        ),
+                                    ) {
+                                        Icon(
+                                            painter = KitchenIcons.TrashBin,
+                                            contentDescription = "移除计时器",
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        painter = KitchenIcons.TimerClock,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = animatedTextAccent,
+                                    )
+                                    Text(
+                                        text = "自由定时",
+                                        style = PicoTheme.typography.labelMedium,
+                                        color = PicoTheme.colorScheme.labelSecondary,
+                                    )
+                                }
+                                Text(
+                                    text = TimeFormat.formatClock(userTimerSeconds),
+                                    style = PicoTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = animatedTextAccent,
+                                )
+                                Button(
+                                    onClick = { showTimerSheet = true },
+                                    size = ButtonDefaults.Small,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = KitchenColors.GlassControlSubtle,
+                                        contentColor = PicoTheme.colorScheme.labelPrimary,
+                                    ),
+                                ) {
+                                    Text("滚轮精调")
+                                }
+                            }
+
+                            Slider(
+                                value = userTimerSeconds.coerceIn(10, 1800).toFloat(),
+                                onValueChange = { raw ->
+                                    userTimerSeconds = ((raw / 10f).roundToInt() * 10).coerceIn(10, 1800)
+                                },
+                                valueRange = 10f..1800f,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Button(
+                                    onClick = { userTimerSeconds = (userTimerSeconds - 30).coerceAtLeast(10) },
+                                    size = ButtonDefaults.Small,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = KitchenColors.GlassControlSubtle,
+                                        contentColor = PicoTheme.colorScheme.labelPrimary,
+                                    ),
+                                ) { Text("-30s") }
+                                Button(
+                                    onClick = { userTimerSeconds = (userTimerSeconds + 30).coerceAtMost(3600) },
+                                    size = ButtonDefaults.Small,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = KitchenColors.GlassControlSubtle,
+                                        contentColor = PicoTheme.colorScheme.labelPrimary,
+                                    ),
+                                ) { Text("+30s") }
+                                Button(
+                                    onClick = { userTimerSeconds = 180 },
+                                    size = ButtonDefaults.Small,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = KitchenColors.GlassControlSubtle,
+                                        contentColor = PicoTheme.colorScheme.labelPrimary,
+                                    ),
+                                ) { Text("3分") }
+                                Button(
+                                    onClick = { userTimerSeconds = 300 },
+                                    size = ButtonDefaults.Small,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = KitchenColors.GlassControlSubtle,
+                                        contentColor = PicoTheme.colorScheme.labelPrimary,
+                                    ),
+                                ) { Text("5分") }
+                                Button(
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { state.startCurrentStepTimer(durationOverrideSeconds = userTimerSeconds) },
+                                    size = ButtonDefaults.Small,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = KitchenColors.PearlPrimary,
+                                        contentColor = KitchenColors.InkDark,
+                                    ),
+                                ) {
+                                    Text("启动计时", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+
+                    // Primary Navigation & Pause Footer
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Button(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(0.95f),
                             onClick = { state.moveGuideStep(-1) },
                             enabled = stepIndex > 0,
                             size = ButtonDefaults.Regular,
@@ -481,13 +675,32 @@ fun CookingGuideScreen(
                             Text("上一步")
                         }
 
+                        Button(
+                            modifier = Modifier.weight(0.75f),
+                            onClick = { state.pauseCookingSession() },
+                            size = ButtonDefaults.Regular,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = KitchenColors.GlassControlSubtle,
+                                contentColor = PicoTheme.colorScheme.labelPrimary,
+                            ),
+                            leadingIcon = {
+                                Icon(
+                                    painter = KitchenIcons.PauseCircle,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                        ) {
+                            Text("暂离")
+                        }
+
                         if (isLastStep) {
                             Button(
-                                modifier = Modifier.weight(1f),
-                                onClick = { state.recordCookingCheckIn() },
+                                modifier = Modifier.weight(1.25f),
+                                onClick = { state.completeCurrentDishCheckIn() },
                                 size = ButtonDefaults.Regular,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = KitchenColors.SageCrystal,
+                                    containerColor = KitchenColors.SageBright,
                                     contentColor = KitchenColors.InkDark,
                                 ),
                                 leadingIcon = {
@@ -502,11 +715,11 @@ fun CookingGuideScreen(
                             }
                         } else {
                             Button(
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1.25f),
                                 onClick = { state.moveGuideStep(+1) },
                                 size = ButtonDefaults.Regular,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = animatedDishAccent,
+                                    containerColor = KitchenColors.PearlPrimary,
                                     contentColor = KitchenColors.InkDark,
                                 ),
                                 trailingIcon = {
@@ -628,8 +841,7 @@ private fun AiChefCopilotSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .liquidGlassSurface(
-                            elevationZ = 6f,
-                            cornerRadius = 16.dp,
+                            cornerRadius = KitchenRadii.Inner,
                             tone = GlassSurfaceTone.ACCENT_ICE,
                         )
                         .padding(14.dp),
@@ -638,7 +850,7 @@ private fun AiChefCopilotSheet(
                     Text(
                         text = "大厨回复中",
                         style = PicoTheme.typography.labelSmall,
-                        color = KitchenColors.IceMist,
+                        color = KitchenColors.adaptiveIce(),
                     )
                     Text(
                         text = state.copilotStreamingDraft,
@@ -652,8 +864,7 @@ private fun AiChefCopilotSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .liquidGlassSurface(
-                            elevationZ = 4f,
-                            cornerRadius = 16.dp,
+                            cornerRadius = KitchenRadii.Inner,
                             tone = GlassSurfaceTone.RECESSED,
                         )
                         .padding(14.dp),
@@ -662,7 +873,7 @@ private fun AiChefCopilotSheet(
                     Text(
                         text = turn.question,
                         style = PicoTheme.typography.labelMedium,
-                        color = KitchenColors.ChampagneAccent,
+                        color = KitchenColors.adaptiveChampagne(),
                     )
                     Text(
                         text = turn.answer,

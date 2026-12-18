@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,19 +39,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pico.cookassistant.data.local.SampleRecipes
+import com.pico.cookassistant.data.remote.LlmRecipeClient
 import com.pico.cookassistant.domain.TimeFormat
 import com.pico.cookassistant.domain.model.BilibiliCandidate
 import com.pico.cookassistant.domain.model.CookwareType
 import com.pico.cookassistant.domain.model.Recipe
 import com.pico.cookassistant.domain.model.RecipeSourceType
+import com.pico.cookassistant.domain.model.StepActivityType
 import com.pico.cookassistant.domain.model.StoveType
 import com.pico.cookassistant.ui.CookingStateHolder
 import com.pico.cookassistant.ui.MainNavTab
+import com.pico.cookassistant.ui.components.KitchenMrEntryButton
+import com.pico.cookassistant.ui.components.KitchenPrepSidebarButton
+import com.pico.cookassistant.ui.components.KitchenTimerSidebarButton
 import com.pico.cookassistant.ui.components.NetworkOrLocalImage
 import com.pico.cookassistant.ui.theme.DishThemeExtractor
 import com.pico.cookassistant.ui.theme.GlassSurfaceTone
 import com.pico.cookassistant.ui.theme.KitchenColors
 import com.pico.cookassistant.ui.theme.KitchenIcons
+import com.pico.cookassistant.ui.theme.KitchenRadii
 import com.pico.cookassistant.ui.theme.liquidGlassSurface
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonChip
@@ -72,17 +79,16 @@ import com.pico.spatial.ui.design.containerCornerRadius
 import com.pico.spatial.ui.design.itemContentPadding
 import com.pico.spatial.ui.design.textStyle
 import com.pico.spatial.ui.design.windows.Sheet
-import com.pico.spatial.ui.foundation.layout.zOffset
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun RecipeHubScreen(state: CookingStateHolder) {
+fun RecipeHubScreen(
+    state: CookingStateHolder,
+    onEnterMrWorkspace: () -> Unit,
+) {
     var searchMode by remember { mutableIntStateOf(0) } // 0 = 搜教程/链接, 1 = AI 定制
     var queryInput by remember { mutableStateOf("") }
     var showEquipmentSheet by remember { mutableStateOf(false) }
-
-    val selectedCount = state.selectedRecipes.size
-    val plan = state.currentSchedulePlan
 
     val submitQuery: (String) -> Unit = { text ->
         if (searchMode == 0) {
@@ -96,37 +102,34 @@ fun RecipeHubScreen(state: CookingStateHolder) {
         TitleBar(
             modifier = Modifier.fillMaxWidth(),
             titleAlignment = TitleAlignment.Center,
+            leadingGap = 12.dp,
+            trailingGap = 8.dp,
+            leadingActions = {
+                KitchenPrepSidebarButton(state = state)
+            },
             title = {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("今日菜单", fontWeight = FontWeight.Bold)
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val sageColor = KitchenColors.adaptiveSage()
-                        Icon(
-                            painter = if (selectedCount > 0) KitchenIcons.TimerClock else KitchenIcons.RecipeBook,
-                            contentDescription = null,
-                            modifier = Modifier.size(13.dp),
-                            tint = if (selectedCount > 0) sageColor else PicoTheme.colorScheme.labelSecondary,
-                        )
-                        Text(
-                            text = if (selectedCount == 0) {
-                                "点选卡片加菜"
-                            } else {
-                                "$selectedCount 道 · ${TimeFormat.formatHumanDuration(plan.parallelTotalSeconds)}"
-                            },
-                            style = PicoTheme.typography.bodySmall,
-                            color = if (selectedCount > 0) sageColor else PicoTheme.colorScheme.labelSecondary,
-                            fontWeight = if (selectedCount > 0) FontWeight.SemiBold else FontWeight.Normal,
-                        )
-                    }
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = "菜谱库",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = state.activeGuideRecipe?.let {
+                            "当前跟做：《${it.title}》 · ${state.equipmentProfile.shortSummary}"
+                        } ?: state.equipmentProfile.shortSummary,
+                        style = PicoTheme.typography.bodySmall,
+                        color = PicoTheme.colorScheme.labelSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             },
             trailingActions = {
                 Button(
                     onClick = { showEquipmentSheet = true },
-                    size = ButtonDefaults.Regular,
+                    size = ButtonDefaults.Small,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = KitchenColors.GlassControlSubtle,
                         contentColor = PicoTheme.colorScheme.labelPrimary,
@@ -141,6 +144,8 @@ fun RecipeHubScreen(state: CookingStateHolder) {
                 ) {
                     Text(state.equipmentProfile.stoveType.label)
                 }
+                KitchenTimerSidebarButton(state = state)
+                KitchenMrEntryButton(onEnterMrWorkspace = onEnterMrWorkspace)
             },
         )
 
@@ -150,18 +155,17 @@ fun RecipeHubScreen(state: CookingStateHolder) {
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(start = 32.dp, end = 32.dp, top = 0.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Unified 3D Glass Smart Search & AI Creation Capsule
+            // Unified Search & AI Creation Module
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .liquidGlassSurface(
-                        elevationZ = 10f,
-                        cornerRadius = 24.dp,
+                        cornerRadius = KitchenRadii.Card,
                         tone = GlassSurfaceTone.STANDARD,
                     )
-                    .padding(18.dp),
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
@@ -172,11 +176,11 @@ fun RecipeHubScreen(state: CookingStateHolder) {
                     val segSize = SegmentControlDefaults.Regular
                     SegmentControl(
                         modifier = Modifier
-                            .width(236.dp)
+                            .width(244.dp)
                             .height(segSize.height),
                         cornerRadius = segSize.containerCornerRadius(),
                     ) {
-                        listOf("搜教程 / 链接", "AI 定制").forEachIndexed { idx, label ->
+                        listOf("视频 / 网页导入", "AI 菜谱定制").forEachIndexed { idx, label ->
                             SegmentItem(
                                 selected = searchMode == idx,
                                 onClick = { searchMode = idx },
@@ -194,7 +198,7 @@ fun RecipeHubScreen(state: CookingStateHolder) {
                         modifier = Modifier.weight(1f),
                         placeholder = {
                             Text(
-                                text = if (searchMode == 0) "搜菜名或粘贴链接" else "描述菜名或口味",
+                                text = if (searchMode == 0) "搜菜名，或粘贴 B站 / 下厨房 / 小红书链接" else "输入想做的菜名、食材或忌口偏好",
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
@@ -219,7 +223,7 @@ fun RecipeHubScreen(state: CookingStateHolder) {
                         },
                     ) {
                         Text(
-                            text = if (searchMode == 0) "导入" else "生成",
+                            text = if (searchMode == 0) "检索导入" else "生成菜谱",
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -251,20 +255,35 @@ fun RecipeHubScreen(state: CookingStateHolder) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .liquidGlassSurface(
-                            elevationZ = 14f,
-                            cornerRadius = 20.dp,
+                            cornerRadius = KitchenRadii.Inner,
                             tone = GlassSurfaceTone.ACCENT_ICE,
                         )
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    CircularProgressIndicator()
-                    Text(
-                        text = state.loadingMessage.ifBlank { "AI 正在解析菜谱与火候时长…" },
-                        style = PicoTheme.typography.titleSmall,
-                        color = PicoTheme.colorScheme.labelPrimary,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        CircularProgressIndicator()
+                        Text(
+                            text = state.loadingMessage.ifBlank { "AI 正在解析菜谱与火候时长…" },
+                            style = PicoTheme.typography.titleSmall,
+                            color = PicoTheme.colorScheme.labelPrimary,
+                        )
+                    }
+                    Button(
+                        onClick = { state.cancelBusyLoading() },
+                        size = ButtonDefaults.Small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = KitchenColors.GlassControlFill,
+                            contentColor = PicoTheme.colorScheme.labelPrimary,
+                        ),
+                    ) {
+                        Text("取消")
+                    }
                 }
             }
 
@@ -273,12 +292,11 @@ fun RecipeHubScreen(state: CookingStateHolder) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .liquidGlassSurface(
-                            elevationZ = 10f,
-                            cornerRadius = 24.dp,
+                            cornerRadius = KitchenRadii.Card,
                             tone = GlassSurfaceTone.STANDARD,
                         )
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -286,7 +304,7 @@ fun RecipeHubScreen(state: CookingStateHolder) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "为你甄选的实操教程",
+                            text = "检索到 ${state.bilibiliCandidates.size} 个实操视频教程",
                             style = PicoTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -308,68 +326,44 @@ fun RecipeHubScreen(state: CookingStateHolder) {
                 }
             }
 
-            // Visual Photo-Hero Recipe Gallery (2 columns)
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            // 2-Column Recipe Gallery (single active dish selection)
+            val activeRecipeId = state.activeGuideRecipe?.id
+            val rows = state.allRecipes.chunked(2)
+            rows.forEach { pair ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            painter = KitchenIcons.RecipeBook,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = PicoTheme.colorScheme.labelPrimary,
-                        )
-                        Text(
-                            text = "菜谱",
-                            style = PicoTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
+                    pair.forEach { recipe ->
+                        RecipeSpatialCard(
+                            recipe = recipe,
+                            isSelected = recipe.id == activeRecipeId,
+                            savedStepIndex = state.stepIndexByRecipe[recipe.id] ?: 0,
+                            state = state,
+                            onOpenDetail = { state.detailSheetRecipeId = recipe.id },
+                            modifier = Modifier.weight(1f),
                         )
                     }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            painter = KitchenIcons.StoveBurner,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = PicoTheme.colorScheme.labelTertiary,
-                        )
-                        Text(
-                            text = state.equipmentProfile.shortSummary,
-                            style = PicoTheme.typography.bodySmall,
-                            color = PicoTheme.colorScheme.labelTertiary,
-                        )
-                    }
-                }
-
-                val rows = state.allRecipes.chunked(2)
-                rows.forEach { pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    ) {
-                        pair.forEach { recipe ->
-                            RecipeGlassCard(
-                                recipe = recipe,
-                                isSelected = recipe.id in state.selectedRecipeIds,
-                                state = state,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        if (pair.size == 1) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
+                    if (pair.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
         }
+    }
+
+    val detailRecipe = state.allRecipes.firstOrNull { it.id == state.detailSheetRecipeId }
+    if (detailRecipe != null) {
+        RecipeDetailSheet(
+            recipe = detailRecipe,
+            state = state,
+            onDismiss = { state.detailSheetRecipeId = null },
+            onEnterMrWorkspace = {
+                state.openRecipeForCooking(detailRecipe.id, switchToGuideTab = false)
+                state.detailSheetRecipeId = null
+                onEnterMrWorkspace()
+            },
+        )
     }
 
     if (showEquipmentSheet) {
@@ -390,8 +384,7 @@ private fun BilibiliCandidateRow(
         modifier = Modifier
             .fillMaxWidth()
             .liquidGlassSurface(
-                elevationZ = 6f,
-                cornerRadius = 16.dp,
+                cornerRadius = KitchenRadii.Inner,
                 tone = GlassSurfaceTone.RECESSED,
                 interactiveHover = !state.isBusyLoading,
             )
@@ -407,7 +400,7 @@ private fun BilibiliCandidateRow(
                 modifier = Modifier
                     .width(114.dp)
                     .height(64.dp)
-                    .clip(RoundedCornerShape(12.dp)),
+                    .clip(RoundedCornerShape(10.dp)),
                 contentScale = ContentScale.Crop,
             )
         }
@@ -428,7 +421,7 @@ private fun BilibiliCandidateRow(
                     Text(
                         text = cand.aiRecommendReason,
                         style = PicoTheme.typography.bodyTiny,
-                        color = KitchenColors.ChampagneAccent,
+                        color = KitchenColors.adaptiveChampagne(),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -450,122 +443,111 @@ private fun BilibiliCandidateRow(
 }
 
 /**
- * Editorial photo-hero 3D Liquid Glass recipe card:
- * Crisp 16:9 culinary cover photography + floating frosted status badges + effortless one-pinch selection.
+ * Architectural Spatial Recipe Card:
+ * - Card tap opens [RecipeDetailSheet] cleanly (never accidentally clears selection).
+ * - Dedicated top-right pill toggles inclusion in today's multi-dish menu.
+ * - Primary CTA preserves saved step progress when resuming.
  */
 @Composable
-private fun RecipeGlassCard(
+private fun RecipeSpatialCard(
     recipe: Recipe,
     isSelected: Boolean,
+    savedStepIndex: Int,
     state: CookingStateHolder,
+    onOpenDetail: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val dishPalette = DishThemeExtractor.paletteFor(recipe)
     val aura = dishPalette.glow
-    val elevation = if (isSelected) 16f else 10f
     val tone = if (isSelected) GlassSurfaceTone.ELEVATED else GlassSurfaceTone.STANDARD
+    val offlineFallback = remember(recipe.title) { LlmRecipeClient.fallbackBundledDishCover(recipe.title) }
 
     Column(
         modifier = modifier
             .liquidGlassSurface(
-                elevationZ = elevation,
-                cornerRadius = 24.dp,
+                elevationZ = if (isSelected) 8f else 0f,
+                cornerRadius = KitchenRadii.Card,
                 tone = tone,
                 interactiveHover = true,
                 customAccent = if (isSelected) dishPalette.accent else null,
             )
-            .clickable { state.toggleSelectRecipe(recipe.id) },
+            .clickable(onClick = onOpenDetail),
     ) {
-        // Clean 16:9 Dish / Tutorial Cover Photo (title moved cleanly below to prevent text collision on Bilibili thumbnails)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(170.dp)
-                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)),
+                .height(152.dp)
+                .clip(RoundedCornerShape(topStart = KitchenRadii.Card, topEnd = KitchenRadii.Card)),
         ) {
-            if (recipe.coverUrlOrPath.isNotBlank()) {
-                NetworkOrLocalImage(
-                    urlOrPath = recipe.coverUrlOrPath,
-                    contentDescription = recipe.title,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                    fallback = { RecipeAuraFallbackArt(aura = aura, title = recipe.title) },
-                )
-            } else {
-                RecipeAuraFallbackArt(aura = aura, title = recipe.title)
-            }
+            NetworkOrLocalImage(
+                urlOrPath = recipe.coverUrlOrPath.ifBlank { offlineFallback },
+                contentDescription = recipe.title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                offlineFallbackAssetPath = offlineFallback,
+                fallback = { RecipeAuraFallbackArt(aura = aura, title = recipe.title) },
+            )
 
-            // Gentle top vignette for crisp status badge legibility
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0f to Color(0x520A0E16),
-                            0.35f to Color.Transparent,
-                            1f to Color(0x280A0E16),
+                            0f to Color(0x660A0E16),
+                            0.40f to Color.Transparent,
+                            1f to Color(0x380A0E16),
                         ),
                     ),
             )
 
-            // Top row: floating 3D frosted source pill (left) + selection crystal orb (right)
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .zOffset { 20f }
                     .padding(12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     modifier = Modifier
-                        .background(Color(0x88101620), RoundedCornerShape(999.dp))
-                        .border(0.75.dp, Color(0x3DFFFFFF), RoundedCornerShape(999.dp))
+                        .background(Color(0x9E101620), RoundedCornerShape(KitchenRadii.Pill))
+                        .border(0.75.dp, Color(0x33FFFFFF), RoundedCornerShape(KitchenRadii.Pill))
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
                         text = "${recipe.sourceType.label} · ${recipe.difficulty}",
                         style = PicoTheme.typography.labelSmall,
-                        color = Color(0xEBF5F7FA),
+                        color = Color(0xF0F5F7FA),
                     )
                 }
 
                 if (isSelected) {
                     Row(
                         modifier = Modifier
-                            .background(Color(0xCC12281F), RoundedCornerShape(999.dp))
-                            .border(1.dp, KitchenColors.SageBright, RoundedCornerShape(999.dp))
+                            .clip(RoundedCornerShape(KitchenRadii.Pill))
+                            .background(Color(0xD8142C22))
+                            .border(1.dp, KitchenColors.SageBright, RoundedCornerShape(KitchenRadii.Pill))
                             .padding(horizontal = 10.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
                             painter = KitchenIcons.CheckMark,
-                            contentDescription = "已选入今日菜单",
-                            modifier = Modifier.size(13.dp),
+                            contentDescription = null,
+                            modifier = Modifier.size(12.dp),
                             tint = KitchenColors.SageBright,
                         )
                         Text(
-                            text = "已选",
+                            text = "当前跟做",
                             style = PicoTheme.typography.labelSmall,
                             color = KitchenColors.SageBright,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x66101620))
-                            .border(1.dp, Color(0x55FFFFFF), CircleShape),
-                    )
                 }
             }
         }
 
-        // Separated clean frosted glass footer (Title + Duration on Row 1, Icons + Action on Row 2)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -601,7 +583,7 @@ private fun RecipeGlassCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
@@ -615,7 +597,7 @@ private fun RecipeGlassCard(
                             tint = PicoTheme.colorScheme.labelSecondary,
                         )
                         Text(
-                            text = "${recipe.ingredients.size}",
+                            text = "${recipe.ingredients.size}项",
                             style = PicoTheme.typography.labelSmall,
                             color = PicoTheme.colorScheme.labelSecondary,
                         )
@@ -631,15 +613,20 @@ private fun RecipeGlassCard(
                             tint = PicoTheme.colorScheme.labelSecondary,
                         )
                         Text(
-                            text = "${recipe.steps.size}步",
+                            text = if (savedStepIndex > 0) {
+                                "进行 ${savedStepIndex + 1}/${recipe.steps.size}"
+                            } else {
+                                "${recipe.steps.size}步"
+                            },
                             style = PicoTheme.typography.labelSmall,
-                            color = PicoTheme.colorScheme.labelSecondary,
+                            color = if (savedStepIndex > 0) KitchenColors.adaptiveSage() else PicoTheme.colorScheme.labelSecondary,
+                            fontWeight = if (savedStepIndex > 0) FontWeight.SemiBold else FontWeight.Normal,
                         )
                     }
                 }
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (recipe.id !in SampleRecipes.builtinIds && recipe.sourceType != RecipeSourceType.BUILTIN) {
@@ -654,13 +641,13 @@ private fun RecipeGlassCard(
                             Icon(
                                 painter = KitchenIcons.TrashBin,
                                 contentDescription = "移除菜谱",
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(15.dp),
                             )
                         }
                     }
 
                     Button(
-                        onClick = { state.jumpToRecipeStep(recipe.id, 0, switchToGuideTab = true) },
+                        onClick = { state.openRecipeForCooking(recipe.id) },
                         size = ButtonDefaults.Small,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (isSelected) KitchenColors.PearlPrimary else KitchenColors.GlassControlFill,
@@ -675,7 +662,7 @@ private fun RecipeGlassCard(
                         },
                     ) {
                         Text(
-                            text = "跟做",
+                            text = if (savedStepIndex > 0) "继续" else "跟做",
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                         )
                     }
@@ -683,6 +670,199 @@ private fun RecipeGlassCard(
             }
         }
     }
+}
+
+/**
+ * Full Recipe Detail Sheet ("菜谱详情界面"):
+ * Lets users preview ingredients, dosages, steps, safety notes, and enter MR or Planar cooking.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RecipeDetailSheet(
+    recipe: Recipe,
+    state: CookingStateHolder,
+    onDismiss: () -> Unit,
+    onEnterMrWorkspace: () -> Unit,
+) {
+    val dishPalette = DishThemeExtractor.paletteFor(recipe)
+    val offlineFallback = remember(recipe.title) { LlmRecipeClient.fallbackBundledDishCover(recipe.title) }
+
+    Sheet(
+        modifier = Modifier.width(680.dp),
+        onDismissRequest = onDismiss,
+        title = { Text(recipe.title, fontWeight = FontWeight.Bold) },
+        bottom = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+            ) {
+                Button(
+                    onClick = {
+                        state.openRecipeForCooking(recipe.id)
+                        onDismiss()
+                    },
+                    size = ButtonDefaults.Regular,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = KitchenColors.GlassControlFill,
+                        contentColor = PicoTheme.colorScheme.labelPrimary,
+                    ),
+                ) {
+                    Text("平面跟做")
+                }
+                Button(
+                    onClick = onEnterMrWorkspace,
+                    size = ButtonDefaults.Regular,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = KitchenColors.PearlPrimary,
+                        contentColor = KitchenColors.InkDark,
+                    ),
+                    leadingIcon = {
+                        Icon(
+                            painter = KitchenIcons.SpatialCube,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                ) {
+                    Text("进入 MR 烹饪", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 460.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // Header overview
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                NetworkOrLocalImage(
+                    urlOrPath = recipe.coverUrlOrPath.ifBlank { offlineFallback },
+                    contentDescription = recipe.title,
+                    modifier = Modifier
+                        .width(148.dp)
+                        .height(92.dp)
+                        .clip(RoundedCornerShape(KitchenRadii.Inner)),
+                    contentScale = ContentScale.Crop,
+                    offlineFallbackAssetPath = offlineFallback,
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = recipe.summary.ifBlank { "结构化空间烹饪教程" },
+                        style = PicoTheme.typography.bodyMediumMultiline,
+                        color = PicoTheme.colorScheme.labelSecondary,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        DetailMetaChip("预计 ${TimeFormat.formatHumanDuration(recipe.computedTotalSeconds)}", dishPalette.adaptiveTextColor())
+                        DetailMetaChip("${recipe.servings} 人份", PicoTheme.colorScheme.labelPrimary)
+                        DetailMetaChip("${recipe.ingredients.size} 项食材", PicoTheme.colorScheme.labelPrimary)
+                        DetailMetaChip("${recipe.steps.size} 步", PicoTheme.colorScheme.labelPrimary)
+                    }
+                }
+            }
+
+            // Ingredients & Dosages (interactive prep checklist)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "食材与用量（可直接勾选备齐）",
+                    style = PicoTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                IngredientChecklistContent(
+                    state = state,
+                    inMrDarkSurface = false,
+                    singleRecipeOverride = recipe,
+                )
+            }
+
+            // Step Overview
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "烹饪流程（轻捏任意步骤可直接切入）",
+                    style = PicoTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                recipe.steps.forEachIndexed { idx, step ->
+                    val isPassive = step.activityType == StepActivityType.PASSIVE
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlassSurface(
+                                cornerRadius = KitchenRadii.Inner,
+                                tone = GlassSurfaceTone.RECESSED,
+                                interactiveHover = true,
+                            )
+                            .clickable {
+                                state.jumpToRecipeStep(recipe.id, idx, switchToGuideTab = true)
+                                onDismiss()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${idx + 1}",
+                            style = PicoTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = dishPalette.adaptiveTextColor(),
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = step.title,
+                                    style = PicoTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "${step.heatLevel} · ${TimeFormat.formatHumanDuration(step.durationSeconds)}",
+                                    style = PicoTheme.typography.bodyTiny,
+                                    color = if (isPassive) KitchenColors.adaptiveSage() else KitchenColors.adaptiveAmber(),
+                                )
+                            }
+                            Text(
+                                text = step.instruction,
+                                style = PicoTheme.typography.bodySmall,
+                                color = PicoTheme.colorScheme.labelSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailMetaChip(label: String, textColor: Color) {
+    Text(
+        text = label,
+        style = PicoTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = textColor,
+        modifier = Modifier
+            .background(KitchenColors.GlassControlSubtle, RoundedCornerShape(KitchenRadii.Pill))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    )
 }
 
 @Composable
@@ -712,7 +892,7 @@ private fun RecipeAuraFallbackArt(aura: Color, title: String) {
 }
 
 /**
- * Reusable spatial glass Sheet for selecting stove, cookware & heat style,
+ * Reusable spatial glass Sheet for selecting stove & cookware,
  * with optional one-pinch AI duration recalibration for the active dish.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -772,7 +952,7 @@ fun KitchenEquipmentSheet(
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("灶具类型", style = PicoTheme.typography.labelMedium, color = KitchenColors.ChampagneAccent)
+                Text("灶具类型", style = PicoTheme.typography.labelMedium, color = KitchenColors.adaptiveChampagne())
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -790,7 +970,7 @@ fun KitchenEquipmentSheet(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("当前锅具", style = PicoTheme.typography.labelMedium, color = KitchenColors.ChampagneAccent)
+                Text("当前锅具", style = PicoTheme.typography.labelMedium, color = KitchenColors.adaptiveChampagne())
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),

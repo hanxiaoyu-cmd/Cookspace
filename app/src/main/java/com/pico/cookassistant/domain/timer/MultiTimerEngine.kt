@@ -141,13 +141,24 @@ class MultiTimerEngine(
         if (pausedMs != null) {
             val updated = (pausedMs.coerceAtLeast(0L) + extraMs).coerceAtLeast(minRemainingMs)
             rec.pausedRemainingMs = updated
-            rec.totalDurationSeconds = ((updated / 1000L).toInt()).coerceAtLeast(1)
+            val updatedSec = (updated / 1000L).toInt().coerceAtLeast(1)
+            rec.totalDurationSeconds = if (extraSeconds > 0) {
+                maxOf(rec.totalDurationSeconds + extraSeconds, updatedSec, 1)
+            } else {
+                maxOf(rec.totalDurationSeconds, updatedSec, 1)
+            }
         } else {
             val currentRem = rec.targetEndRealtimeMs - now
-            val baseRem = if (currentRem < 0L) 0L else currentRem
+            val wasExpired = currentRem <= 0L
+            val baseRem = if (wasExpired) 0L else currentRem
             val newRem = (baseRem + extraMs).coerceAtLeast(minRemainingMs)
             rec.targetEndRealtimeMs = now + newRem
-            rec.totalDurationSeconds = ((newRem / 1000L).toInt()).coerceAtLeast(1)
+            val newRemSec = (newRem / 1000L).toInt().coerceAtLeast(1)
+            rec.totalDurationSeconds = when {
+                wasExpired -> newRemSec
+                extraSeconds > 0 -> maxOf(rec.totalDurationSeconds + extraSeconds, newRemSec, 1)
+                else -> maxOf(rec.totalDurationSeconds, newRemSec, 1)
+            }
         }
         // Reset alarm flags since countdown is active again
         rec.acknowledged = false

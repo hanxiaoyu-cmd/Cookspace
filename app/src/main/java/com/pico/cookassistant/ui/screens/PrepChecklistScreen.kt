@@ -1,214 +1,294 @@
 package com.pico.cookassistant.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pico.cookassistant.domain.model.IngredientItem
 import com.pico.cookassistant.domain.model.Recipe
 import com.pico.cookassistant.ui.CookingStateHolder
-import com.pico.cookassistant.ui.MainNavTab
 import com.pico.cookassistant.ui.theme.DishThemeExtractor
+import com.pico.cookassistant.ui.theme.EnableWideGamutWindow
 import com.pico.cookassistant.ui.theme.GlassSurfaceTone
 import com.pico.cookassistant.ui.theme.KitchenColors
 import com.pico.cookassistant.ui.theme.KitchenIcons
+import com.pico.cookassistant.ui.theme.KitchenRadii
 import com.pico.cookassistant.ui.theme.liquidGlassSurface
-import com.pico.spatial.ui.design.Button
-import com.pico.spatial.ui.design.ButtonDefaults
+import com.pico.cookassistant.ui.theme.mrReadablePill
 import com.pico.spatial.ui.design.Checkbox
 import com.pico.spatial.ui.design.Icon
+import com.pico.spatial.ui.design.IconButton
+import com.pico.spatial.ui.design.IconButtonDefaults
 import com.pico.spatial.ui.design.LinearProgressIndicator
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.TitleAlignment
 import com.pico.spatial.ui.design.TitleBar
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Left-wing 14° Y-axis inward-tilted Subwindow:
+ * Dedicated interactive ingredient & prep checklist sidebar.
+ */
 @Composable
-fun PrepChecklistScreen(state: CookingStateHolder) {
-    val dishes = state.selectedRecipes
-    val allKeys = dishes.flatMap { r -> r.ingredients.map { it.uniqueKey(r.id) } }
+fun KitchenPrepWingCabin(
+    state: CookingStateHolder,
+    onClose: () -> Unit,
+) {
+    EnableWideGamutWindow()
+    val recipe = state.activeGuideRecipe
+    val allKeys = recipe?.let { r -> r.ingredients.map { it.uniqueKey(r.id) } }.orEmpty()
     val checkedCount = allKeys.count { it in state.checkedPrepKeys }
-    val totalCount = allKeys.size.coerceAtLeast(1)
-    val progress = if (allKeys.isEmpty()) 0f else (checkedCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
-    val allReady = checkedCount == allKeys.size && allKeys.isNotEmpty()
 
     Column(modifier = Modifier.fillMaxSize()) {
         TitleBar(
             modifier = Modifier.fillMaxWidth(),
             titleAlignment = TitleAlignment.Center,
             title = {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("餐前备料", fontWeight = FontWeight.Bold)
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val sageColor = KitchenColors.adaptiveSage()
-                        Icon(
-                            painter = KitchenIcons.IngredientBowl,
-                            contentDescription = null,
-                            modifier = Modifier.size(13.dp),
-                            tint = if (allReady) sageColor else PicoTheme.colorScheme.labelSecondary,
-                        )
-                        Text(
-                            text = when {
-                                dishes.isEmpty() -> "未选菜"
-                                allReady -> "已全部备齐"
-                                else -> "$checkedCount / ${allKeys.size}"
-                            },
-                            style = PicoTheme.typography.bodySmall,
-                            color = if (allReady) sageColor else PicoTheme.colorScheme.labelSecondary,
-                            fontWeight = if (allReady) FontWeight.SemiBold else FontWeight.Normal,
-                        )
-                    }
+                Text(
+                    text = recipe?.let { "${it.title} · 备料" } ?: "食材清单",
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            leadingActions = {
+                IconButton(
+                    onClick = onClose,
+                    size = IconButtonDefaults.Small,
+                    colors = IconButtonDefaults.iconButtonColors(
+                        containerColor = Color.Transparent,
+                        contentColor = PicoTheme.colorScheme.labelPrimary,
+                    ),
+                ) {
+                    Icon(
+                        painter = KitchenIcons.CloseCross,
+                        contentDescription = "收起食材清单",
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             },
             trailingActions = {
-                if (dishes.isNotEmpty()) {
-                    Button(
+                if (checkedCount > 0) {
+                    IconButton(
                         onClick = { state.resetPrepItemsForSelected() },
-                        size = ButtonDefaults.Regular,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = KitchenColors.GlassControlFill,
-                            contentColor = PicoTheme.colorScheme.labelPrimary,
+                        size = IconButtonDefaults.Small,
+                        colors = IconButtonDefaults.iconButtonColors(
+                            containerColor = Color.Transparent,
+                            contentColor = PicoTheme.colorScheme.labelSecondary,
                         ),
-                        leadingIcon = {
-                            Icon(
-                                painter = KitchenIcons.ResetCenter,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        },
                     ) {
-                        Text("重置")
-                    }
-                    Button(
-                        onClick = { state.selectedTabIndex = MainNavTab.GUIDE.ordinal },
-                        size = ButtonDefaults.Regular,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = KitchenColors.PearlPrimary,
-                            contentColor = KitchenColors.InkDark,
-                        ),
-                        leadingIcon = {
-                            Icon(
-                                painter = KitchenIcons.PlayTriangle,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        },
-                    ) {
-                        Text("开火", fontWeight = FontWeight.SemiBold)
+                        Icon(
+                            painter = KitchenIcons.ResetCenter,
+                            contentDescription = "重置已勾食材",
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
                 }
             },
         )
 
-        if (dishes.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 32.dp, vertical = 24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .width(440.dp)
-                        .liquidGlassSurface(
-                            elevationZ = 10f,
-                            cornerRadius = 26.dp,
-                            tone = GlassSurfaceTone.STANDARD,
-                        )
-                        .padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Text(
-                        text = "今日备料清单为空",
-                        style = PicoTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "在「菜谱」页轻捏想要制作的菜品卡片，它所需的精准食材与克数就会自动出现在这里。",
-                        style = PicoTheme.typography.bodyMediumMultiline,
-                        color = PicoTheme.colorScheme.labelSecondary,
-                    )
-                    Button(
-                        onClick = { state.selectedTabIndex = MainNavTab.RECIPES.ordinal },
-                        size = ButtonDefaults.Regular,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = KitchenColors.PearlPrimary,
-                            contentColor = KitchenColors.InkDark,
-                        ),
-                    ) {
-                        Text("去菜谱库挑菜", fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        } else {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 32.dp, end = 32.dp, top = 0.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(22.dp),
-            ) {
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                dishes.forEach { recipe ->
-                    DishIngredientSection(recipe = recipe, state = state)
-                }
-            }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 18.dp, end = 18.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            IngredientChecklistContent(
+                state = state,
+                inMrDarkSurface = false,
+            )
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Reusable categorized ingredient checklist shared between Planar Prep Sidebar, Recipe Detail, and MR Step Panel.
+ */
 @Composable
-private fun DishIngredientSection(
-    recipe: Recipe,
+fun IngredientChecklistContent(
     state: CookingStateHolder,
+    inMrDarkSurface: Boolean,
+    singleRecipeOverride: Recipe? = null,
 ) {
-    val dishPalette = DishThemeExtractor.paletteFor(recipe)
+    val targetRecipe = singleRecipeOverride ?: state.activeGuideRecipe
+    val dishes = listOfNotNull(targetRecipe)
+    val allKeys = dishes.flatMap { r -> r.ingredients.map { it.uniqueKey(r.id) } }
+    val checkedCount = allKeys.count { it in state.checkedPrepKeys }
+    val totalCount = allKeys.size.coerceAtLeast(1)
+    val progress = if (allKeys.isEmpty()) 0f else (checkedCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
+    val allReady = checkedCount == allKeys.size && allKeys.isNotEmpty()
+    val sageColor = if (inMrDarkSurface) KitchenColors.SageBright else KitchenColors.adaptiveSage()
+    val primaryText = if (inMrDarkSurface) KitchenColors.MrTextPrimary else PicoTheme.colorScheme.labelPrimary
+    val secondaryText = if (inMrDarkSurface) KitchenColors.MrTextSecondary else PicoTheme.colorScheme.labelSecondary
+
+    if (dishes.isEmpty()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (inMrDarkSurface) {
+                        Modifier.mrReadablePill(cornerRadius = KitchenRadii.Card)
+                    } else {
+                        Modifier.liquidGlassSurface(cornerRadius = KitchenRadii.Card, tone = GlassSurfaceTone.STANDARD)
+                    },
+                )
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                painter = KitchenIcons.IngredientBowl,
+                contentDescription = null,
+                modifier = Modifier.size(26.dp),
+                tint = sageColor,
+            )
+            Text(
+                text = "暂无需准备的食材",
+                style = PicoTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = primaryText,
+            )
+            Text(
+                text = "在菜谱库选择一道想做的菜后，该菜品的食材与用量会展示在此处。",
+                style = PicoTheme.typography.bodySmall,
+                color = secondaryText,
+            )
+        }
+        return
+    }
+
     Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (inMrDarkSurface) {
+                    Modifier.mrReadablePill(cornerRadius = KitchenRadii.Inner, accentRim = if (allReady) sageColor else null)
+                } else {
+                    Modifier.liquidGlassSurface(
+                        cornerRadius = KitchenRadii.Inner,
+                        tone = GlassSurfaceTone.ELEVATED,
+                        customAccent = if (allReady) sageColor else null,
+                    )
+                },
+            )
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    painter = KitchenIcons.IngredientBowl,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                    tint = if (allReady) sageColor else primaryText,
+                )
+                Text(
+                    text = if (allReady) "全部备齐" else "备料进度",
+                    style = PicoTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (allReady) sageColor else primaryText,
+                )
+            }
             Text(
-                text = recipe.title,
-                style = PicoTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                text = "$checkedCount / ${allKeys.size}",
+                style = PicoTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (allReady) sageColor else secondaryText,
             )
-            Text(
-                text = "${recipe.servings} 人份",
-                style = PicoTheme.typography.bodySmall,
-                color = PicoTheme.colorScheme.labelTertiary,
-            )
+        }
+        LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+
+    dishes.forEach { recipe ->
+        SidebarDishIngredientGroup(
+            recipe = recipe,
+            showDishTitle = false,
+            inMrDarkSurface = inMrDarkSurface,
+            state = state,
+        )
+    }
+}
+
+@Composable
+private fun SidebarDishIngredientGroup(
+    recipe: Recipe,
+    showDishTitle: Boolean,
+    inMrDarkSurface: Boolean,
+    state: CookingStateHolder,
+) {
+    val dishPalette = DishThemeExtractor.paletteFor(recipe)
+    val accentTextColor = if (inMrDarkSurface) dishPalette.accent else dishPalette.adaptiveTextColor()
+    val primaryText = if (inMrDarkSurface) KitchenColors.MrTextPrimary else PicoTheme.colorScheme.labelPrimary
+    val secondaryText = if (inMrDarkSurface) KitchenColors.MrTextSecondary else PicoTheme.colorScheme.labelSecondary
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (showDishTitle) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(dishPalette.accent),
+                    )
+                    Text(
+                        text = recipe.title,
+                        style = PicoTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = primaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = "${recipe.ingredients.size} 项",
+                    style = PicoTheme.typography.bodyTiny,
+                    color = secondaryText,
+                )
+            }
         }
 
         val grouped = recipe.ingredients.groupBy { it.category }
@@ -218,95 +298,101 @@ private fun DishIngredientSection(
                 "配料" -> KitchenIcons.LeafVeggie
                 else -> KitchenIcons.IngredientBowl
             }
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val dishCatColor = dishPalette.adaptiveTextColor()
-                    Icon(
-                        painter = catIcon,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                        tint = dishCatColor,
-                    )
-                    Text(
-                        text = category,
-                        style = PicoTheme.typography.labelMedium,
-                        color = dishCatColor,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    items.forEach { ing ->
-                        PrepIngredientGlassCard(
-                            recipeId = recipe.id,
-                            item = ing,
-                            accentColor = dishPalette.accent,
-                            state = state,
-                        )
-                    }
-                }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 2.dp),
+            ) {
+                Icon(
+                    painter = catIcon,
+                    contentDescription = null,
+                    modifier = Modifier.size(13.dp),
+                    tint = accentTextColor,
+                )
+                Text(
+                    text = category,
+                    style = PicoTheme.typography.labelSmall,
+                    color = accentTextColor,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            items.forEach { ing ->
+                SidebarIngredientRow(
+                    recipeId = recipe.id,
+                    item = ing,
+                    accentTextColor = accentTextColor,
+                    inMrDarkSurface = inMrDarkSurface,
+                    state = state,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun PrepIngredientGlassCard(
+private fun SidebarIngredientRow(
     recipeId: String,
     item: IngredientItem,
-    accentColor: androidx.compose.ui.graphics.Color,
+    accentTextColor: Color,
+    inMrDarkSurface: Boolean,
     state: CookingStateHolder,
 ) {
     val key = item.uniqueKey(recipeId)
     val isChecked = key in state.checkedPrepKeys
+    val primaryText = if (inMrDarkSurface) KitchenColors.MrTextPrimary else PicoTheme.colorScheme.labelPrimary
+    val secondaryText = if (inMrDarkSurface) KitchenColors.MrTextSecondary else PicoTheme.colorScheme.labelSecondary
 
     Row(
         modifier = Modifier
-            .width(296.dp)
-            .liquidGlassSurface(
-                elevationZ = if (isChecked) 0f else 12f,
-                cornerRadius = 18.dp,
-                tone = if (isChecked) GlassSurfaceTone.RECESSED else GlassSurfaceTone.ELEVATED,
-                interactiveHover = true,
-                customAccent = if (isChecked) null else accentColor,
+            .fillMaxWidth()
+            .then(
+                if (inMrDarkSurface) {
+                    Modifier
+                        .clip(RoundedCornerShape(KitchenRadii.Inner))
+                        .background(
+                            if (isChecked) Color(0x400A0E16) else Color(0x88111622),
+                            RoundedCornerShape(KitchenRadii.Inner),
+                        )
+                } else {
+                    Modifier.liquidGlassSurface(
+                        cornerRadius = KitchenRadii.Inner,
+                        tone = if (isChecked) GlassSurfaceTone.RECESSED else GlassSurfaceTone.STANDARD,
+                        interactiveHover = true,
+                    )
+                },
             )
             .clickable { state.togglePrepItem(key) }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Checkbox(
             checked = isChecked,
             onCheckedChange = { state.togglePrepItem(key) },
         )
-        Column(
+        Text(
+            text = item.name,
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = item.name,
-                style = PicoTheme.typography.titleSmall,
-                fontWeight = if (isChecked) FontWeight.Normal else FontWeight.SemiBold,
-                color = if (isChecked) {
-                    PicoTheme.colorScheme.labelTertiary
-                } else {
-                    PicoTheme.colorScheme.labelPrimary
-                },
-            )
-            Text(
-                text = item.amount,
-                style = PicoTheme.typography.bodyTiny,
-                color = if (isChecked) {
-                    PicoTheme.colorScheme.labelQuaternary
-                } else {
-                    accentColor
-                },
-            )
-        }
+            style = PicoTheme.typography.bodyMedium.copy(
+                textDecoration = if (isChecked) TextDecoration.LineThrough else TextDecoration.None,
+            ),
+            fontWeight = if (isChecked) FontWeight.Normal else FontWeight.SemiBold,
+            color = if (isChecked) secondaryText else primaryText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        // Always keep dosage amount sharply readable even after checking off!
+        Text(
+            text = item.amount,
+            style = PicoTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = if (isChecked) secondaryText else accentTextColor,
+            modifier = Modifier
+                .background(
+                    color = if (inMrDarkSurface) Color(0xAA0A0D14) else KitchenColors.GlassControlSubtle,
+                    shape = RoundedCornerShape(8.dp),
+                )
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+        )
     }
 }

@@ -59,6 +59,7 @@ object SampleRecipes {
                     durationSeconds = 120,
                     heatLevel = "无火备菜",
                     activityType = StepActivityType.ACTIVE,
+                    safetyTip = "切番茄时手指内扣护指，避免汁水打滑。",
                     actionVisualTag = ActionVisualTag.PREP,
                 ),
                 CookingStep(
@@ -70,6 +71,7 @@ object SampleRecipes {
                     durationSeconds = 60,
                     heatLevel = "大火",
                     activityType = StepActivityType.ACTIVE,
+                    safetyTip = "蛋液下锅前确保锅底无明水，避免热油飞溅。",
                     actionVisualTag = ActionVisualTag.FRY,
                 ),
                 CookingStep(
@@ -81,6 +83,7 @@ object SampleRecipes {
                     durationSeconds = 120,
                     heatLevel = "中火",
                     activityType = StepActivityType.ACTIVE,
+                    safetyTip = "加盐翻炒出沙时留意锅边温度，避免干烧焦糊。",
                     actionVisualTag = ActionVisualTag.SIMMER,
                 ),
                 CookingStep(
@@ -92,6 +95,7 @@ object SampleRecipes {
                     durationSeconds = 60,
                     heatLevel = "大火",
                     activityType = StepActivityType.ACTIVE,
+                    safetyTip = "合炒时间控制在 25 秒内，关火再盛盘防烫。",
                     actionVisualTag = ActionVisualTag.PLATE,
                 ),
             ),
@@ -128,6 +132,7 @@ object SampleRecipes {
                     durationSeconds = 300,
                     heatLevel = "中小火",
                     activityType = StepActivityType.ACTIVE,
+                    safetyTip = "冷锅煸肉出油时用长柄锅铲，防止油脂迸溅。",
                     actionVisualTag = ActionVisualTag.FRY,
                 ),
                 CookingStep(
@@ -139,6 +144,7 @@ object SampleRecipes {
                     durationSeconds = 180,
                     heatLevel = "小火",
                     activityType = StepActivityType.ACTIVE,
+                    safetyTip = "炒糖色全程保持最小火，冒大泡变苦前迅速下肉。",
                     actionVisualTag = ActionVisualTag.SAUCE,
                 ),
                 CookingStep(
@@ -150,6 +156,7 @@ object SampleRecipes {
                     durationSeconds = 2100,
                     heatLevel = "小火",
                     activityType = StepActivityType.PASSIVE,
+                    safetyTip = "务必冲入开水防肉质回缩，中途留意勿烧干糊底。",
                     actionVisualTag = ActionVisualTag.SIMMER,
                 ),
                 CookingStep(
@@ -161,6 +168,7 @@ object SampleRecipes {
                     durationSeconds = 180,
                     heatLevel = "大火",
                     activityType = StepActivityType.ACTIVE,
+                    safetyTip = "收汁糖分高易粘锅，需连续轻推锅底并避开热蒸汽。",
                     actionVisualTag = ActionVisualTag.PLATE,
                 ),
             ),
@@ -195,6 +203,7 @@ object SampleRecipes {
                     durationSeconds = 240,
                     heatLevel = "大火",
                     activityType = StepActivityType.ACTIVE,
+                    safetyTip = "焯水后用温水洗净并彻底控干，避免下锅煎时炸油。",
                     actionVisualTag = ActionVisualTag.BOIL,
                 ),
                 CookingStep(
@@ -206,6 +215,7 @@ object SampleRecipes {
                     durationSeconds = 180,
                     heatLevel = "中小火",
                     activityType = StepActivityType.ACTIVE,
+                    safetyTip = "鸡翅下锅后先静置定型再翻面，避免粘锅破皮或溅油。",
                     actionVisualTag = ActionVisualTag.FRY,
                 ),
                 CookingStep(
@@ -217,6 +227,7 @@ object SampleRecipes {
                     durationSeconds = 480,
                     heatLevel = "中火",
                     activityType = StepActivityType.PASSIVE,
+                    safetyTip = "盖盖焖煮时留意锅盖边溢沫，防止汤汁扑锅。",
                     actionVisualTag = ActionVisualTag.SIMMER,
                 ),
                 CookingStep(
@@ -228,6 +239,7 @@ object SampleRecipes {
                     durationSeconds = 180,
                     heatLevel = "大火",
                     activityType = StepActivityType.ACTIVE,
+                    safetyTip = "可乐含糖收汁极快，气泡密集即刻不停翻拌防糊。",
                     actionVisualTag = ActionVisualTag.PLATE,
                 ),
             ),
@@ -263,6 +275,7 @@ object SampleRecipes {
                     durationSeconds = 210,
                     heatLevel = "无火备菜",
                     activityType = StepActivityType.ACTIVE,
+                    safetyTip = "切胡萝卜与木耳丝时保持砧板干燥防滑，手指内扣。",
                     actionVisualTag = ActionVisualTag.PREP,
                 ),
                 CookingStep(
@@ -274,6 +287,7 @@ object SampleRecipes {
                     durationSeconds = 90,
                     heatLevel = "中火",
                     activityType = StepActivityType.ACTIVE,
+                    safetyTip = "凉油滑肉不易粘锅，下锅后迅速滑散防结团。",
                     actionVisualTag = ActionVisualTag.FRY,
                 ),
                 CookingStep(
@@ -285,6 +299,7 @@ object SampleRecipes {
                     durationSeconds = 150,
                     heatLevel = "大火",
                     activityType = StepActivityType.ACTIVE,
+                    safetyTip = "豆瓣酱需小火炒出红油防焦苦，配菜丝下锅后再转大火。",
                     actionVisualTag = ActionVisualTag.SAUCE,
                 ),
                 CookingStep(
@@ -296,6 +311,7 @@ object SampleRecipes {
                     durationSeconds = 90,
                     heatLevel = "大火",
                     activityType = StepActivityType.ACTIVE,
+                    safetyTip = "下锅前先搅匀碗底沉淀淀粉，沿锅边烹入防热气扑面。",
                     actionVisualTag = ActionVisualTag.PLATE,
                 ),
             ),

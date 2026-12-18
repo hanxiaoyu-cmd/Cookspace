@@ -316,7 +316,11 @@ class LocalRecipeStore(context: Context) {
                 ?: "https://api.openai.com/v1",
             imageApiKey = prefs.getString("image_api_key", "") ?: "",
             imageModel = prefs.getString("image_model", "dall-e-3") ?: "dall-e-3",
-            enableVoiceControl = false,
+            enableVoiceControl = prefs.getBoolean("enable_voice_control", false),
+            whisperBaseUrl = prefs.getString("whisper_base_url", "https://api.openai.com/v1")
+                ?: "https://api.openai.com/v1",
+            whisperApiKey = prefs.getString("whisper_api_key", "") ?: "",
+            whisperModel = prefs.getString("whisper_model", "whisper-1") ?: "whisper-1",
         )
     }
 
@@ -331,7 +335,10 @@ class LocalRecipeStore(context: Context) {
             .putString("image_base_url", config.imageBaseUrl.trim())
             .putString("image_api_key", config.imageApiKey.trim())
             .putString("image_model", config.imageModel.trim())
-            .putBoolean("enable_voice_control", false)
+            .putBoolean("enable_voice_control", config.enableVoiceControl)
+            .putString("whisper_base_url", config.whisperBaseUrl.trim())
+            .putString("whisper_api_key", config.whisperApiKey.trim())
+            .putString("whisper_model", config.whisperModel.trim())
             .apply()
     }
 
@@ -379,6 +386,18 @@ class LocalRecipeStore(context: Context) {
 
     fun saveSoundEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("alert_sound_enabled", enabled).apply()
+    }
+
+    fun loadHasSeenMrGestureGuide(): Boolean = prefs.getBoolean("has_seen_mr_gesture_guide", false)
+
+    fun saveHasSeenMrGestureGuide(seen: Boolean) {
+        prefs.edit().putBoolean("has_seen_mr_gesture_guide", seen).apply()
+    }
+
+    fun loadMrSavedPosesRaw(): String = prefs.getString("mr_saved_poses_json", "").orEmpty()
+
+    fun saveMrSavedPosesRaw(json: String) {
+        prefs.edit().putString("mr_saved_poses_json", json).apply()
     }
 
     fun loadCheckedPrepItems(): Set<String> =
