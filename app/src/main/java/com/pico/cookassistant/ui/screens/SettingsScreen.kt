@@ -125,6 +125,25 @@ fun SettingsScreen(
                 },
             )
 
+            // Section 0B: Whole-App Onboarding Guide Replay
+            ListItem(
+                headlineContent = { Text("应用新手引导") },
+                supportingContent = { Text("重新查看选菜、平面双侧翼、MR 挂墙与裸手腕表计时的完整操作指引") },
+                padding = PaddingValues(16.dp),
+                trailingContent = {
+                    Button(
+                        onClick = { state.reopenAppOnboarding() },
+                        size = ButtonDefaults.Small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = KitchenColors.GlassControlFill,
+                            contentColor = PicoTheme.colorScheme.labelPrimary,
+                        ),
+                    ) {
+                        Text("查看引导", fontWeight = FontWeight.SemiBold)
+                    }
+                },
+            )
+
             // Section 1: Kitchen Stove & Cookware Profile
             Column(
                 modifier = Modifier

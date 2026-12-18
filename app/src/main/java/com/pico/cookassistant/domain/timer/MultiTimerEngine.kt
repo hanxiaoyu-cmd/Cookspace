@@ -167,6 +167,18 @@ class MultiTimerEngine(
     }
 
     @Synchronized
+    fun resetTimer(timerId: String) {
+        val rec = records[timerId] ?: return
+        val now = clockMsProvider()
+        val safeSec = rec.totalDurationSeconds.coerceAtLeast(1)
+        rec.targetEndRealtimeMs = now + safeSec * 1000L
+        rec.pausedRemainingMs = null
+        rec.acknowledged = false
+        rec.initialCompletionFired = false
+        rec.lastRepeatAlertOvertimeBucket = 0L
+    }
+
+    @Synchronized
     fun acknowledgeAlarm(timerId: String) {
         records[timerId]?.acknowledged = true
     }

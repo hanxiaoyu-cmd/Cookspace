@@ -394,6 +394,13 @@ class LocalRecipeStore(context: Context) {
         prefs.edit().putBoolean("has_seen_mr_gesture_guide", seen).apply()
     }
 
+    fun loadHasCompletedAppOnboarding(): Boolean =
+        prefs.getBoolean("has_completed_app_onboarding_v1", false)
+
+    fun saveHasCompletedAppOnboarding(completed: Boolean) {
+        prefs.edit().putBoolean("has_completed_app_onboarding_v1", completed).apply()
+    }
+
     fun loadMrSavedPosesRaw(): String = prefs.getString("mr_saved_poses_json", "").orEmpty()
 
     fun saveMrSavedPosesRaw(json: String) {

@@ -93,4 +93,20 @@ class MultiTimerEngineTest {
         assertEquals(40, afterExtend.remainingSeconds)
         assertTrue(afterExtend.progressFraction > 0.6f)
     }
+
+    @Test
+    fun resetTimer_restoresFullDurationAndClearsPausedOrOvertimeState() {
+        var fakeClockMs = 5_000L
+        val engine = MultiTimerEngine { fakeClockMs }
+        val timerId = engine.startTimer(label = "腕上计时", durationSeconds = 90)
+
+        fakeClockMs = 110_000L
+        assertEquals(TimerRiskStatus.OVERTIME, engine.tick().first.single().status)
+
+        engine.resetTimer(timerId)
+        val resetItem = engine.tick().first.single()
+        assertEquals(TimerRiskStatus.RUNNING, resetItem.status)
+        assertEquals(90, resetItem.remainingSeconds)
+        assertFalse(resetItem.isRinging)
+    }
 }

@@ -27,6 +27,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "CookAssistant"
+rootProject.name = "Cookspace"
 
 include(":app")

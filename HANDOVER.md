@@ -1,8 +1,9 @@
-# PICO 厨房空间助手 (`CookAssistant`) 项目交接文档
+# Cookspace · PICO 空间烹饪助手 工程交接文档
 
+> **应用名称**：`Cookspace` (`v1.0.0`)  
 > **仓库定位**：PICO OS 6 空间计算 & MR 实景厨房烹饪助手  
-> **包名**：`com.pico.cookassistant`  
-> **交接日期**：2026-12-15
+> **Android 包名**：`com.pico.cookassistant`  
+> **更新日期**：2026-12-19
 
 ---
 
@@ -10,7 +11,7 @@
 
 | 维度 | 配置 / 选型 | 说明 |
 | --- | --- | --- |
-| 应用名 / 包名 | `CookAssistant` / `com.pico.cookassistant` | 入口 Activity：`com.pico.cookassistant.platform.LaunchActivity` |
+| 应用名 / 包名 | `Cookspace` (`v1.0.0`) / `com.pico.cookassistant` | 入口 Activity：`com.pico.cookassistant.platform.LaunchActivity` |
 | PICO Spatial SDK | `com.pico.spatial:bom:6.3.4` | 包含 `core`、`ui.platform`、`ui.foundation`、`ui.design`、`sense`、`tracking` |
 | 构建工具 | AGP `8.13.2` · Kotlin `2.1.20` · Java `11` | `gradle/libs.versions.toml` 统一管理依赖 |
 | Android API | `minSdk 35` · `compileSdk 35` · `targetSdk 35` | 仅打包 `arm64-v8a` |
@@ -29,47 +30,33 @@
 应用在 [Main.kt](./app/src/main/java/com/pico/cookassistant/Main.kt) 中定义了两级空间容器：
 
 ### 1. Shared Space 主空间 (`DefaultWindowContainer`)
-- 窗口默认尺寸 `1040x700 dp`，开启 `materialbackground = 1` 与 `WorldScale.Dynamic`。
+- 窗口默认尺寸 `1120x680 dp`（`920x560` ~ `1360x840`），开启 `materialbackground = 1` 与 `WorldScale.Dynamic`；首次启动展示可随时跳过的 4 步全应用引导 `AppOnboardingSheet`。
 - 外挂组件由 [HomePage.kt](./app/src/main/java/com/pico/cookassistant/content/HomePage.kt) 统一调度：
-  - 左侧悬浮 `TabBar`：5 个核心页面（`菜谱` / `备料` / `跟做` / `排程` / `设置`），附带 `NumberBadge` 角标。
-  - 右侧 `14°` Y 轴倾斜外挂 `Subwindow`（[TimerSidebarPanel.kt](./app/src/main/java/com/pico/cookassistant/ui/components/TimerSidebarPanel.kt)）：支持「今日清单」与「灶台计时」模式切换。
-  - 底部悬浮 `Toolbar`：一键切换右侧翼展窗、提示音开关、以及进入 Full-Space「MR 实景」。
+  - 顶部悬浮 3 栏 `TabBar`：`菜谱` / `跟做` / `设置`（`跟做` 附带 `NumberBadge` 运行中计时角标）。
+  - 左右对称 `14°` Y 轴倾斜外挂 `Subwindow`：左翼备料舱（`KitchenPrepWingCabin`）与右翼多路计时舱（`KitchenSideWingCabin`）。
 
-### 2. 五大主功能页 (`ui/screens/`)
+### 2. 三大主功能页 + 单菜专注闭环 (`ui/screens/`)
 1. **菜谱库 (`RecipeHubScreen.kt`)**：
-   - 默认内置 4 道千万/百万播放 B 站真实家常教程（番茄炒蛋、鱼香肉丝等，带真实 BVID/CID 与高清封面）。
-   - 支持 B 站实时关键词搜索 / BV 号或 `b23.tv` 短链解析导入 / 网页食谱 JSON-LD 解析 / AI 定制菜谱生成。
-   - 封面图与菜名/时长上下分离排布，随菜品主色自动切换 3D 玻璃高亮边框。
-2. **备料清单 (`PrepChecklistScreen.kt`)**：
-   - 严格只聚合用户「今日已选菜单」中的食材，按主料/配料/调料分类勾选并持久化到本地。
-3. **分步跟做 (`CookingGuideScreen.kt` + `MediaWidgets.kt`)**：
-   - 播放器支持 B 站 MP4 真流加载、`45` 分钟流缓存 TTL（`STREAM_CACHE_TTL_MS`）及播放异常自动 1 次强制重签。
-   - 支持步骤时间戳自动跳转、本步 A-B 循环精学、`0.75x / 1.0x / 1.25x / 1.5x` 播放倍速。
-   - 与主空间 / MR 实景通过 `state.isInMrStage` 互斥控制播放权，避免切入 MR 后主窗口与 MR 窗口双声道重音。
-   - 支持触发 AI 按用户真实灶具/锅具硬件重新校准步骤烹饪时间，并提供快捷副厨问答。
-4. **并行排程 (`TimersScreen.kt` + `CookingScheduler.kt`)**：
-   - 自动将多道菜拆解为 `ACTIVE`（占双手操作）与 `PASSIVE`（焖炖/蒸制可并行）时间线。
-   - 内置互动计时器面板及 4 路并行多锅倒计时管理。
-5. **设置 (`SettingsScreen.kt`)**：
+   - 默认内置 B 站真实家常教程（番茄炒蛋、鱼香肉丝等，带真实 BVID/CID 与高清封面）。
+   - 支持 B 站实时关键词搜索 / BV 号或 `b23.tv` 短链解析导入 / 网页食谱 JSON-LD 解析 / AI 定制单道菜谱（支持随时取消生成与后台异步补齐封面）。
+   - 点击菜谱卡片可展开详情抽屉（`RecipeDetailSheet`）预览全部食材与步骤并跳转任意步。
+2. **单菜分步跟做 (`CookingGuideScreen.kt` + `MediaWidgets.kt`)**：
+   - 步骤内通过 `StepIngredientMatcher` 自动匹配并内联当前步骤食材用量胶囊与防溅/防糊安全提示。
+   - 播放器支持 B 站 MP4 真流加载、`45` 分钟流缓存 TTL（`STREAM_CACHE_TTL_MS`）及播放异常自动 1 次强制重签；支持 A-B 循环、`0.75x ~ 1.5x` 倍速及与 MR 舞台音频互斥。
+   - 支持「暂离」一键冻结视频与计时器、「完成出锅」口味记录，以及 5 秒关键操作撤销。
+3. **偏好设置 (`SettingsScreen.kt`)**：
    - 厨房硬件档案配置（燃气明火 / 电磁炉 / 小功率电锅 × 熟铁炒锅 / 不粘锅 / 砂锅铸铁锅 / 蒸锅）。
-   - 大模型预设与参数配置（DeepSeek / 通义千问 / 火山方舟豆包 / OpenAI / 自定义兼容接口）。
+   - 大模型预设与参数配置（DeepSeek / 通义千问 / 火山方舟豆包 / OpenAI / 自定义兼容接口）与「应用新手引导」重看入口。
 
 ### 3. Full-Space MR 实景厨房舞台 (`KitchenMRStage.kt`)
-- 通过 `Stage(id = KITCHEN_MR_STAGE_ID, upperLimbRenderMode = UpperLimbRenderMode.Visible)` 启动，进入后自动最小化主窗口，退出时恢复主窗口并保存 MR 摆位快照（`mrSavedPoses`）；若入口前未选菜，通过 `ensureActiveRecipeForMr()` 自动兜底载入首道热门菜品。
-- **实体优先、按需展开**：
-  - 3D 陶瓷备料碗（`asset://mr_ingredient_bowl.glb`）：默认收起上方食材浮卡，点击 3D 碗或收起按钮按需切换。
-  - 最多 4 槽 3D 铝制闹钟（`asset://mr_clock_timer.glb`）：未展开时在钟体上方（`y = 0.145f`）显示紧凑胶囊（`定时` / `MM:SS` + 暂停）；响铃或超时自动展开完整调时面板，闹钟响铃时伴随 `SpatialAudioMode.OBJECT` 空间定位音效与钟体轻微摇摆动效。
-- **交互与平面吸附**：
-  - 支持 PICO 原生右下角注视+捏合缩放（视频与步骤卡各自独立缩放并带边界弹性阻尼与最大/最小提示）。
-  - 解锁摆位时后台静默运行 `PlaneTrackingManager`，通过 `PlaneSnapEngine` 将面板吸附到墙面、将 3D 碗与闹钟吸附到灶台水平面（不渲染线框网格）。
+- 通过 `Stage(id = KITCHEN_MR_STAGE_ID, upperLimbRenderMode = UpperLimbRenderMode.Visible)` 启动，进入后轮询最小化主窗口，退出时恢复主窗口并保存 MR 摆位快照（`mrSavedPoses`）。
+- **轻量简洁 UI**：主面板内置 `当前步骤 | 食材` 原地切换；底部 Dock 栏提供独立 `挂墙` 开关（开启自动贴合前方墙面，关闭恢复自由悬停摆位）、`指引` 开关、手势/视频开关与退出。
+- **可展开 2D 空间闹钟图标 (`MrClockDialCard`)**：最多 4 路固定槽位，平时为 `96.dp` Canvas 2D 双耳走针闹钟图标，点击即展开 `292.dp` 完整调时面板（`+1分` / `暂停·继续` / `重置` / `收起` / `删除`），响铃伴随 `SpatialAudioMode.OBJECT` 空间定位音效。
 
-### 4. PICO 26 关节裸手手势 & 左手掌心随身表盘 (`KitchenHandGestureEngine.kt`)
-采用**防误触稳健模式** + 后台 `DataListener` 配合 `40Hz` 直接驱动 ECS `TransformComponent`（不触发高频 Compose 重组）：
-- **左手掌心随身表盘 (`MrPalmMiniHudContent`)**：左手五指张开掌心面向自己保持约 `450ms`，掌心上方悬停展开随身表盘（步骤进度、火候、计时，以及上步/下步、视频播停、停响/`+30s`/开计四个湿手大按钮）；转开后有 `380ms` 延迟收起宽容期与角度滞回（`0.58 -> 0.32`），避免右手点击按钮时表盘闪烁关闭。
-- **稳态竖大拇指进下一步**：举起竖大拇指且掌心速度 `< 0.35 m/s` 保持 `550ms` 触发下一步，视线下方胶囊显示充能进度条（平时完全隐藏）。
-- **抬手平摊横向挥手切步**：五指展开、`pinchValue < 0.45f`、掌心未朝下对准锅灶（排除炒菜/颠勺与捏合拖拽误触），横向位移 `>= 0.22m` 且显著主导上下与纵深方向时，左挥进「下一步」、右挥回「上一步」，触发后进入 `1350ms` 冷却防回摆。
-- **响铃停闹**：有闹钟响铃时，手掌靠近响铃 3D 闹钟实体 `0.17m` 内（轻拍闹钟）或明显横挥/下拍（隔空挥停）即刻静音确认。
-- **Dock 开关**：MR 底部控制台已集成「手势 / 待授权」开关按钮，支持运行时一键启用/关闭或重新弹出权限申请。
+### 4. PICO 26 关节裸手手势 & 腕上计时器 (`KitchenHandGestureEngine.kt`)
+采用**防误触稳健模式** + `40Hz` 直接驱动 ECS `TransformComponent`（与 `workspaceAnchorRoot` 同坐标系朝向用户）：
+- **抬手看手腕展开腕上计时器 (`MrWristTimerHudContent`)**：前臂横向收起抬至看表区保持 `300ms`，腕上方即展开可调节计时面板（滑块、`±1分`/`±30s`、暂停/重置/停响/新建/删减），点击操作期间防遮挡保活，垂臂或摆出大拇指后收起（放腿或握锅把不误触）。
+- **左手大拇指上一步 · 右手大拇指下一步 · 原地竖大拇指静音闹钟**：稳态保持 `400ms` 触发步进（`420ms` 静音响铃闹钟），进入 `1300ms` 冷却防连触；竖大拇指优先级高于腕上计时，不会被同侧腕表状态拦截。
 
 ---
 
@@ -149,17 +136,21 @@ sdk.dir=C\:\\Users\\<用户名>\\AppData\\Local\\Android\\Sdk
 $env:JAVA_HOME = 'C:\Program Files\JetBrains\PyCharm 2025.1.2\jbr'
 ```
 
-### 2. 编译与单元测试
+### 2. 编译、单元测试与 Release 签名打包
 ```powershell
-.\gradlew.bat testDebugUnitTest assembleDebug
+.\gradlew.bat testDebugUnitTest assembleRelease assembleDebug
 ```
-当前包含 **6 个测试集共 19 条 JVM 单元测试**：
-- `KitchenHandGestureEngineTest`（6 条）：掌心 HUD 展开与防抖滞回、端锅握持不误触、竖大拇指稳态触发与冷却、隔空左右挥手防回摆、炒菜/捏合拖拽屏蔽、近距拍停与挥停闹钟
+当前包含 **8 个测试集共 30 条纯 JVM 单元测试**：
+- `KitchenHandGestureEngineTest`（9 条）：抬腕看表与点击防遮挡保活、端锅/戳面板防误触、右手大拇指下一步与抖动滤波、左手大拇指上一步与双手互锁抵消、横向挥手屏蔽、大拇指原地静音闹钟、坐姿放腿防误触、左手带偏斜角度与光学 pinch 下切换及左右腕/掌心最小眼距校验
+- `VoiceAndPlaneSnapTest`（7 条）：墙面/台面吸附与语音指令文本解析
 - `GuideAndLlmTest`（4 条）：B 站简介时间戳拆解、兜底分步、Markdown JSON 清洗、网页食谱提取
-- `CookingSchedulerTest`（3 条）：多菜并行排程无主动冲突校验
-- `VoiceAndPlaneSnapTest`（3 条）：墙面/台面吸附与语音指令文本解析
-- `MultiTimerEngineTest`（2 条）：多路计时与超时提醒状态转换
+- `MultiTimerEngineTest`（4 条）：多路计时、加减调时、重置与超时响铃状态转换
+- `CookingSchedulerTest`（3 条）：排程冲突校验
+- `StepIngredientMatcherTest`（1 条）：步内食材克数匹配
+- `AppOnboardingTest`（1 条）：4 步全应用新手导览分页与边界限制
 - `ExampleUnitTest`（1 条）
+
+> **关于 Release 签名**：[app/build.gradle.kts](./app/build.gradle.kts) 会自动读取根目录未纳入 Git 的 `keystore.properties` 进行 V1+V2+V3 正式签名；若无该文件则自动回退到调试签名。
 
 ### 3. PICO 真机部署与排查（`pico-cli`）
 ```powershell

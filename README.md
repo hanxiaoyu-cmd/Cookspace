@@ -1,17 +1,18 @@
 <div align="center">
 
-<img src="./design/assets/app-icon/icon_preview.png" alt="CookAssistant App Icon" width="116" />
+<img src="./design/assets/app-icon/icon_preview.png" alt="Cookspace App Icon" width="116" />
 
-# CookAssistant · PICO 厨房空间助手
+# Cookspace · PICO MR 空间烹饪助手 (`v1.0.0`)
 
 **专为 PICO OS 6 打造的混合现实（MR）与纯裸手交互厨房烹饪助手**
 
 <p>
+  <img src="https://img.shields.io/badge/Version-v1.0.0-111827?style=flat-square" alt="Release v1.0.0" />
   <img src="https://img.shields.io/badge/PICO_Spatial_SDK-6.3.4-0078D4?style=flat-square&logo=android&logoColor=white" alt="PICO Spatial SDK 6.3.4" />
   <img src="https://img.shields.io/badge/Kotlin-2.1.20-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.1.20" />
   <img src="https://img.shields.io/badge/Android_API-35_(arm64--v8a)-3DDC84?style=flat-square" alt="Android API 35" />
   <img src="https://img.shields.io/badge/Hand_Tracking-26_Joint_Robust-FF7A18?style=flat-square" alt="26-Joint Hand Tracking" />
-  <img src="https://img.shields.io/badge/Unit_Tests-25_Passed-2EA043?style=flat-square" alt="25 Unit Tests Passed" />
+  <img src="https://img.shields.io/badge/Unit_Tests-30_Passed-2EA043?style=flat-square" alt="30 Unit Tests Passed" />
 </p>
 
 <p>
@@ -30,10 +31,10 @@
 
 ## 📖 项目简介
 
-**CookAssistant**（`com.pico.cookassistant`）围绕真实下厨时的**单菜全流程专注跟做**体验构建，将 B 站真实美食视频教程、大模型（DeepSeek / 通义千问 / 豆包 / OpenAI 兼容接口）厨房火候与硬件校准拆解，以及 PICO OS 6 的 **VST 彩色透视 MR 实景 + 26 关节纯裸手追踪**（零语音权限依赖）融为一体：
+**Cookspace**（Android 包名 `com.pico.cookassistant`，发布版本 `v1.0.0`）围绕真实下厨时的**单菜全流程专注跟做**体验构建，将 B 站真实美食视频教程、大模型（DeepSeek / 通义千问 / 豆包 / OpenAI 兼容接口）厨房火候与硬件校准拆解，以及 PICO OS 6 的 **VST 彩色透视 MR 实景 + 26 关节纯裸手追踪**（零语音权限依赖）融为一体：
 
 - **选菜与备料时**：在 Shared Space `1120x680` 原生 3D 毛玻璃主空间搜菜、导入网页/B 站教程或 AI 定制单道菜谱（支持随时取消生成与后台异步补齐封面）；顶部外挂 3 栏 `TabBar`（`菜谱 · 跟做 · 设置`），左右对称搭配 `14°` Y 轴倾斜 `Subwindow`（左翼 **备料舱** 与当前菜品联动勾选，右翼 **计时器舱** 提供预设工序快捷定时）；点击菜谱卡片可展开 **菜谱详情抽屉** 核对全部食材并一键跳转任意步骤。
-- **下厨跟做时**：步骤卡通过 `StepIngredientMatcher` 自动识别并内联**本步所需食材克数胶囊**与防溅油/防烫安全提示；一键进入 Full-Space MR 厨房舞台后，主面板内置 `当前步骤 | 食材` 原地切换，搭配精致 Canvas **可展开 2D 空间闹钟图标**（平时 `96.dp` 走针闹钟不挡视线，点击即展开 `292.dp` 调时面板，最多 4 路独立空间音频闹钟）与底部 Dock 栏 **`挂墙` 独立开关**（开启自动吸附前方墙面，关闭恢复自由移动悬停）；双手沾油沾水时，只需**左手翻掌**呼出随身迷你表盘，**竖起大拇指**进入下一步（响铃时原地竖大拇指即静音，无需走近拍打），**竖起小拇指**回到上一步；支持 `暂离` 全局暂停与 `完成出锅` 口味打卡。
+- **下厨跟做时**：步骤卡通过 `StepIngredientMatcher` 自动识别并内联**本步所需食材克数胶囊**与防溅油/防烫安全提示；一键进入 Full-Space MR 厨房舞台后，主面板内置 `当前步骤 | 食材` 原地切换，搭配精致 Canvas **可展开 2D 空间闹钟图标**（平时 `96.dp` 走针闹钟不挡视线，点击即展开 `292.dp` 调时面板，最多 4 路独立空间音频闹钟）与底部 Dock 栏 **`挂墙` 独立开关**（开启自动吸附前方墙面，关闭恢复自由移动悬停）；双手沾油沾水时，只需**抬手看手腕**即可在腕上直接查看并调节计时器（滑块、`±30s`/`±1分`、暂停/重置/新建/停响），**竖起左手大拇指**回到上一步，**竖起右手大拇指**进入下一步（闹钟响铃时任意一只手原地竖大拇指即静音）；支持 `暂离` 全局暂停与 `完成出锅` 口味打卡。
 
 ---
 
@@ -106,11 +107,11 @@
 | 模块 | 核心特性 | 实现位置 |
 | --- | --- | --- |
 | **空间双容器与对称双翼** | Shared Space `1120x680`（`920x560` ~ `1360x840`）毛玻璃主空间 + 左翼备料 / 右翼计时 `14°` `Subwindow` + Full-Space VST 彩色透视 MR 舞台（`UpperLimbRenderMode.Visible`） | `Main.kt` · `HomePage.kt` · `KitchenMRStage.kt` |
-| **单菜全流程专注闭环** | 详情抽屉 `RecipeDetailSheet`、步内食材克数自动匹配（`StepIngredientMatcher`）、步骤时间轴直跳、`暂离` 全局冻结、`完成出锅` 口味记录及 `5s` 操作撤销 | `CookingSession.kt` · `StepIngredientMatcher.kt` · `CookingStateOverlays.kt` |
+| **单菜全流程专注闭环** | 首次启动全应用引导 `AppOnboardingSheet`（支持随时跳过、设置页随时重看）、详情抽屉 `RecipeDetailSheet`、步内食材克数匹配、`暂离` 冻结、`完成出锅` 与 `5s` 撤销 | `CookingSession.kt` · `StepIngredientMatcher.kt` · `AppOnboardingSheet.kt` |
 | **B 站真流教程播放器** | 实时搜索 & BV/短链解析、MP4 直链播放、`45` 分钟流缓存 TTL 过期自动 1 次重签、A-B 本步循环、`0.75x ~ 1.5x` 变速、主/MR 双窗口音轨互斥 | `BilibiliGuideClient.kt` · `MediaWidgets.kt` · `CookingSession.kt` |
 | **AI 厨房副厨引擎** | 支持 DeepSeek / 通义千问 / 豆包 / OpenAI 兼容接口；自动清洗标题、补充精确克数、支持可取消生成与异步封面回填、按灶具/锅具硬件重校准时长 | `LlmRecipeClient.kt` · `RecipeModels.kt` |
 | **2D 空间闹钟 & 4 路计时** | Canvas 可展开 2D 双铃空间闹钟（`96.dp` 图标态 ↔ `292.dp` 调时态）、`OBJECT` 空间音频、最多 4 路并行倒计时与响铃置顶胶囊 | `MultiTimerEngine.kt` · `TimerSidebarPanel.kt` · `KitchenMRStage.kt` |
-| **26 关节纯裸手防误触** | `40Hz` 后台流直驱 ECS 零重组渲染：**左手翻掌**唤出随身迷你表盘、**竖起大拇指**下一步 / 原地停响闹钟、**竖起小拇指**上一步 | `KitchenHandGestureEngine.kt` · `KitchenMRStage.kt` |
+| **26 关节纯裸手防误触** | `40Hz` 后台流直驱 ECS 零重组渲染：**抬手看手腕**显示可调节腕上计时器界面、**竖起左手大拇指**上一步、**竖起右手大拇指**下一步 / 停响闹钟 | `KitchenHandGestureEngine.kt` · `KitchenMRStage.kt` |
 | **双主题自适应光学玻璃** | 基于 `isSystemInDarkTheme()` 自动切换深墨/高亮文本色板，兼顾真实厨房强光/暗光背景下 PICO OS 6 毛玻璃可读性 | `KitchenTheme.kt` · `KitchenWindowBarActions.kt` |
 
 ---
@@ -139,10 +140,10 @@
 
 | 你想做的操作 | 推荐动作与防误触条件 | 反馈效果 |
 | --- | --- | --- |
-| **唤出左手随身表盘** | 左手五指自然张开、**掌心朝向自己**并保持约 **`0.45s`** | 掌心上方平滑弹出随身迷你表盘（含 `上` / `下步·出锅` / `播停视频` / `停响·+1分·开计` / `召回面板`），转开手腕延迟 `0.38s` 后自动收起 |
-| **进入下一步** | 举手比稳态 **竖起大拇指**（其余四指收拢，手速 `< 0.35 m/s`）保持 **`0.55s`** | 视线下方胶囊展示实时进度条，走满后触发下一步切换与 `SpatialSoundEffect.StateSuccess` 音效，进入 `1.35s` 冷却 |
-| **回到上一步** | 举手比稳态 **竖起小拇指**（其余手指收拢，手速 `< 0.35 m/s`）保持 **`0.55s`** | 视线下方胶囊展示进度条，走满后切回上一步并同步回跳视频章节进度，进入 `1.35s` 冷却 |
-| **闹钟响铃静音** | 无需走近或拍打远处闹钟，在前方视野内**原地稳态竖起大拇指**保持 **`0.42s`**；或直接点击眼前响铃胶囊 / 掌心表盘 / 展开的闹钟面板 **`停响`** | 立即静音确认响铃闹钟（`闹钟已停`），进入 `1.20s` 冷却 |
+| **抬手看手腕显示腕上计时器** | 像看手表一样抬起手腕横收于胸前注视（手腕高于腹/腰部且前臂横向收起，停稳保持 **`0.30s`**；放腿或握锅把不触发） | 腕部上方朝向眼睛弹出**腕上计时器界面**，可直接滑动调时、点按 `-1分/-30s/+30s/+1分`、暂停/重置/新建/删减多路计时器，点击交互期间自动防遮挡保活，垂臂或摆出大拇指后收起 |
+| **进入下一步** | 举起 **右手** 摆出稳态 **竖大拇指**（其余三指以上收拢，手速 `< 0.50 m/s`）保持 **`0.40s`** | 视线下方胶囊展示实时进度条，走满后触发下一步切换与 `SpatialSoundEffect.StateSuccess` 音效，进入 `1.30s` 冷却 |
+| **回到上一步** | 举起 **左手** 摆出稳态 **竖大拇指**（其余三指以上收拢，手速 `< 0.50 m/s`）保持 **`0.40s`** | 视线下方胶囊展示进度条，走满后切回上一步并同步回跳视频章节进度，进入 `1.30s` 冷却 |
+| **闹钟响铃静音** | 无需走近或拍打远处闹钟，任意一只手在前方视野内**原地稳态竖起大拇指**保持 **`0.42s`**；或直接点击腕上计时器 / 眼前响铃胶囊 / 闹钟面板 **`停响`** | 立即静音确认响铃闹钟（`闹钟已停`），进入 `1.20s` 冷却 |
 
 ---
 
@@ -161,7 +162,7 @@ val frame = engine.update(
     rightHand = rightSkeletonSnapshot,
     ringingClocks = activeRingingClockTargets,
 )
-// 1. 直接同步左手掌心随身表盘的可见性与 6DoF 世界朝向（不触发 Compose 重组）
+// 1. 直接同步腕上计时器 HUD 的可见性与 6DoF 世界朝向（不触发 Compose 重组）
 sceneOwner.updatePalmHudTransform(frame.palmHud)
 // 2. 分发离散交互事件（NextStep / PrevStep / SilenceAlarm）
 when (val action = frame.action) {
@@ -197,7 +198,7 @@ flowchart TB
         Stage["StageStyle.Mixed + UpperLimbRenderMode.Visible"]
         WallOrHover["挂墙独立开关 (开启自动贴墙 / 关闭自由悬停) + 主面板 (步骤/食材切换)"]
         Clocks["可展开 2D 空间闹钟图标 (96.dp <-> 292.dp, 1~4 路) + OBJECT 音效"]
-        Gestures["HandTrackingProvider + HMDTrackingProvider -> 40Hz KitchenHandGestureEngine -> 左翻掌 HUD / 竖拇指 / 竖小指"]
+        Gestures["HandTrackingProvider + HMDTrackingProvider -> 40Hz KitchenHandGestureEngine -> 腕上计时 HUD / 左右手大拇指"]
     end
 
     Home --> Screens
@@ -219,7 +220,7 @@ flowchart TB
 <summary><b>展开查看完整仓库目录结构与核心模块说明</b></summary>
 
 ```text
-pico-kitchen/
+Cookspace/
 ├── README.md                                # 项目总览与快速开始
 ├── HANDOVER.md                              # 工程交接手册
 ├── CLAUDE.md                                # AI 协作架构约束速览
@@ -240,14 +241,15 @@ pico-kitchen/
     │       ├── mr/                          # KitchenHandGestureEngine & PlaneSnapEngine
     │       ├── ui/CookingSession.kt         # 单菜状态中心 CookingStateHolder（含暂离、出锅、撤销）
     │       ├── ui/theme/KitchenTheme.kt     # 明/暗双主题色板、动态染色玻璃与矢量图标
-    │       ├── ui/components/               # MediaWidgets、TimerSidebarPanel、CookingStateOverlays、KitchenWindowBarActions
-    │       ├── ui/mr/KitchenMRStage.kt      # Full-Space MR 舞台（2D 空间闹钟、挂墙开关、掌心表盘）
-    │       └── ui/screens/                  # RecipeHub / PrepChecklist / CookingGuide / Timers / Settings
-    └── test/java/com/pico/cookassistant/    # 7 个测试集共 25 条纯 JVM 单元测试
+    │       ├── ui/components/               # AppOnboardingSheet、MediaWidgets、TimerSidebarPanel、CookingStateOverlays、KitchenWindowBarActions
+    │       ├── ui/mr/KitchenMRStage.kt      # Full-Space MR 舞台（2D 空间闹钟、挂墙开关、腕上计时 HUD）
+    │       └── ui/screens/                  # 3 个主 Tab 页：RecipeHub / CookingGuide / Settings + 独立左翼 KitchenPrepWingCabin
+    └── test/java/com/pico/cookassistant/    # 8 个测试集共 30 条纯 JVM 单元测试
         ├── domain/StepIngredientMatcherTest.kt
         ├── domain/timer/MultiTimerEngineTest.kt
         ├── mr/KitchenHandGestureEngineTest.kt
         ├── mr/VoiceAndPlaneSnapTest.kt
+        ├── ui/AppOnboardingTest.kt
         └── ...
 ```
 
@@ -255,9 +257,18 @@ pico-kitchen/
 
 ---
 
-## 🚀 快速开始
+## 🚀 快速开始与版本发布
 
-### 1. 环境准备
+### 1. 直接下载 Release 安装包（推荐终端用户）
+前往本仓库 **Releases (`v1.0.0`)** 下载已签名的发布版安装包 `Cookspace-v1.0.0-release.apk`，连接 PICO 头显或通过头显文件管理器直接安装：
+```powershell
+pico-cli device list
+pico-cli app install Cookspace-v1.0.0-release.apk --device <DEVICE_ID> -r -g
+pico-cli app launch com.pico.cookassistant --activity .platform.LaunchActivity --device <DEVICE_ID>
+```
+*(若使用标准 Android ADB，可执行 `adb install -r -g Cookspace-v1.0.0-release.apk`。)*
+
+### 2. 从源码构建（开发者）
 - **JDK**：Java 11+（推荐 JDK 17 / 21）
 - **Android SDK**：API `35`（`minSdk = 35`，`compileSdk = 35`，`arm64-v8a`）
 - **Maven 源**：`settings.gradle.kts` 已内置 Google、MavenCentral 与火山引擎 Maven 仓库（用于拉取 `com.pico.spatial:bom:6.3.4`）。
@@ -265,22 +276,15 @@ pico-kitchen/
   ```properties
   sdk.dir=C\:\\Users\\<YourUser>\\AppData\\Local\\Android\\Sdk
   ```
-
-### 2. 运行单元测试与打包 APK
+- 运行全部单元测试并打包 Release / Debug APK：
 ```powershell
-.\gradlew.bat testDebugUnitTest assembleDebug
+.\gradlew.bat testDebugUnitTest assembleRelease assembleDebug
 ```
-> 内置 **7 个测试集共 25 条纯 JVM 单元测试**（涵盖手势防误触状态机、竖大拇指/竖小拇指/原地停闹钟、B 站章节与 JSON 清洗、步内食材提取、平面吸附、多路计时器等），无需连接头显即可秒级回归。
+> - 内置 **8 个测试集共 30 条纯 JVM 单元测试**（涵盖全应用首次引导、坐姿/防误触手势状态机、左手大拇指上一步/右手大拇指下一步/抬腕看表计时、B 站章节与 JSON 清洗、步内食材提取、平面吸附、多路计时器等），无需连接头显即可秒级回归。
+> - 若根目录提供 `keystore.properties`（已被 `.gitignore` 忽略），`assembleRelease` 将自动启用正式 V1+V2+V3 证书签名；未提供时自动回退至本地调试签名，确保开源克隆后即可零配置编译。
 
-### 3. 安装与启动到 PICO 头显
-```powershell
-pico-cli device list
-pico-cli app install app\build\outputs\apk\debug\app-debug.apk --device <DEVICE_ID>
-pico-cli app launch com.pico.cookassistant --activity .platform.LaunchActivity --device <DEVICE_ID>
-```
-
-### 4. 配置大模型 API Key（重要）
-> 为保证仓库安全，代码库已将 `DEFAULT_DEEPSEEK_API_KEY` 置空为 `""`，仓库内**零硬编码密钥**。
+### 3. 配置大模型 API Key（重要）
+> 为保证仓库安全，代码库已将 `DEFAULT_DEEPSEEK_API_KEY` 置空为 `""`，仓库内**零硬编码密钥**，也未提交任何签名 `.jks` 或 `keystore.properties`。
 
 安装启动后切至底部 **「设置」** 页，选择服务商预设并粘贴你的 API Key（支持一键从剪贴板读取，配置仅保存在头显本地 `SharedPreferences`）即可开启 AI 菜谱拆解、硬件时长重校准与步骤副厨问答。
 

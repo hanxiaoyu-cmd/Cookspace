@@ -25,6 +25,7 @@ import com.pico.cookassistant.domain.TimeFormat
 import com.pico.cookassistant.ui.CookingSession
 import com.pico.cookassistant.ui.CookingStateHolder
 import com.pico.cookassistant.ui.MainNavTab
+import com.pico.cookassistant.ui.components.AppOnboardingSheet
 import com.pico.cookassistant.ui.components.CookingCompletionOverlayCard
 import com.pico.cookassistant.ui.components.CookingPausedOverlayCard
 import com.pico.cookassistant.ui.components.KitchenSideWingCabin
@@ -57,6 +58,7 @@ import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import com.pico.spatial.ui.platform.containers.OpenStageResult
 import com.pico.spatial.ui.platform.containers.StageStyle
 import com.pico.spatial.ui.platform.containers.WindowContainerScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 const val MAIN_WINDOW_CONTAINER_ID = "CookAssistantMainWindow"
@@ -80,6 +82,7 @@ fun WindowContainerScope.HomePage() {
             }
         }
         state.ensureActiveRecipeForMr()
+        state.isAppOnboardingVisible = false
         state.isInMrStage = true
         state.isSideWingExpanded = false
         state.isPrepWingExpanded = false
@@ -90,7 +93,12 @@ fun WindowContainerScope.HomePage() {
                 upperLimbRenderMode = UpperLimbRenderMode.Visible,
             )
             if (result is OpenStageResult.Allowed) {
-                runCatching { navigator.minimizeWindowContainer() }
+                for (attempt in 0 until 25) {
+                    if (!state.isInMrStage) break
+                    val minimized = runCatching { navigator.minimizeWindowContainer() }.getOrDefault(false)
+                    if (minimized) break
+                    delay(80L)
+                }
             } else {
                 state.isInMrStage = false
             }
@@ -209,6 +217,17 @@ fun WindowContainerScope.HomePage() {
                 }
             }
         }
+    }
+
+    // First-launch Whole-App Onboarding Guide (skippable)
+    if (state.isAppOnboardingVisible && !state.isInMrStage) {
+        AppOnboardingSheet(
+            onDismissOrSkip = { state.completeAppOnboarding() },
+            onEnterMrWorkspace = {
+                state.completeAppOnboarding()
+                openKitchenMrStage()
+            },
+        )
     }
 
     // Global Cooking Pause Sheet

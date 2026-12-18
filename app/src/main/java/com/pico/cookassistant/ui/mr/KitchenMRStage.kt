@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.SystemClock
+import android.util.Log
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -149,15 +150,18 @@ import com.pico.spatial.ui.foundation.layout.zOffset
 import com.pico.spatial.ui.foundation.material.backgroundMaterial
 import com.pico.spatial.ui.geometry.Offset3D
 import com.pico.spatial.ui.platform.LocalAudioEffectPlayer
+import com.pico.spatial.ui.platform.LocalSpatialContainerStateManager
 import com.pico.spatial.ui.platform.Material
 import com.pico.spatial.ui.platform.MaterialHighlight
 import com.pico.spatial.ui.platform.SpatialSoundEffect
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
@@ -228,7 +232,6 @@ private class KitchenMrSceneOwner {
     var videoWallHaloBar: Entity? = null
     var videoMeasuredHeightPx: Int = 0
     var dockRigRoot: Entity? = null
-    var handTrackingRoot: Entity? = null
     var palmHudRigRoot: Entity? = null
     var gestureFeedbackRigRoot: Entity? = null
     val clockRigs = Array(MAX_MR_CLOCK_SLOTS) { ClockBeaconRig(it) }
@@ -756,16 +759,30 @@ private class KitchenMrSceneOwner {
         return true
     }
 
-    fun updatePalmHudTransform(palmHud: PalmHudTransform) {
+    fun updatePalmHudTransform(palmHud: PalmHudTransform, hmdData: HMDTrackingData?) {
         val hudRoot = palmHudRigRoot ?: return
         hudRoot.enabled = palmHud.visible
         if (!palmHud.visible) return
-        val trackingParent = handTrackingRoot ?: return
+        val wsRoot = workspaceAnchorRoot ?: return
         val stagePos = Vector3(palmHud.position.x, palmHud.position.y, palmHud.position.z)
-        val localPos = trackingParent.convertPositionFrom(stagePos, null)
+        val localPos = wsRoot.convertPositionFrom(stagePos, null)
+        val localViewerPos = hmdData?.hmdPose?.position?.let { hp ->
+            if (hp.x != 0f || hp.y != 0f || hp.z != 0f) wsRoot.convertPositionFrom(hp, null) else null
+        }
+        val toViewer = if (localViewerPos != null) {
+            Vec3(localViewerPos.x - localPos.x, localViewerPos.y - localPos.y, localViewerPos.z - localPos.z)
+        } else {
+            Vec3(0f, 0.15f, 1f)
+        }
+        val horiz = hypot(toViewer.x.toDouble(), toViewer.z.toDouble()).coerceAtLeast(1e-4)
+        val localYawDeg = Math.toDegrees(atan2(toViewer.x.toDouble(), toViewer.z.toDouble())).toFloat()
+        val localPitchDeg = (-Math.toDegrees(atan2(toViewer.y.toDouble(), horiz)))
+            .toFloat()
+            .coerceIn(-38f, 38f)
         hudRoot.components[TransformComponent::class.java]?.apply {
             setPosition(localPos)
-            setEulerAngles(EulerAngles(palmHud.pitchDeg, palmHud.yawDeg, 0f))
+            setQuaternion(EulerAngles(localPitchDeg, localYawDeg, 0f).toQuat())
+            scaleVector = Vector3(0.64f, 0.64f, 0.64f)
         }
     }
 
@@ -792,11 +809,9 @@ private class KitchenMrSceneOwner {
         detectedPlanes.clear()
         runCatching { planeRefRoot?.destroy(true) }
         runCatching { workspaceAnchorRoot?.destroy(true) }
-        runCatching { handTrackingRoot?.destroy(true) }
         runCatching { gestureFeedbackRigRoot?.destroy(true) }
         planeRefRoot = null
         workspaceAnchorRoot = null
-        handTrackingRoot = null
         palmHudRigRoot = null
         gestureFeedbackRigRoot = null
         stepGrabBarEntity = null
@@ -819,18 +834,80 @@ fun KitchenMRStage() {
     val audioEffectPlayer = LocalAudioEffectPlayer.current
     val scope = rememberCoroutineScope()
     val owner = remember { KitchenMrSceneOwner() }
+    val isStageFocused by LocalSpatialContainerStateManager.current.isFocused
 
-    val handTrackingProvider = remember { HandTrackingProvider() }
-    val hmdTrackingProvider = remember { HMDTrackingProvider() }
+    val hmdProviderRef = remember { AtomicReference<HMDTrackingProvider?>(null) }
+    val handProviderRef = remember { AtomicReference<HandTrackingProvider?>(null) }
+    val hmdListenerRef = remember { AtomicReference<DataProvider.DataListener<HMDTrackingData>?>(null) }
+    val handListenerRef = remember { AtomicReference<DataProvider.DataListener<HandTrackingData>?>(null) }
     val latestHandRef = remember { AtomicReference<HandTrackingData?>(null) }
     val latestHmdRef = remember { AtomicReference<HMDTrackingData?>(null) }
+    val hmdFrameCount = remember { AtomicInteger(0) }
+    val handFrameCount = remember { AtomicInteger(0) }
     val gestureEngine = remember { KitchenHandGestureEngine() }
 
+    var spatialSceneReady by remember { mutableStateOf(false) }
+    var stageEnteredFallbackReady by remember { mutableStateOf(false) }
     var gesturePrimingState by remember { mutableStateOf(GesturePrimingState()) }
     var gestureConfirmBanner by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var gesturePermissionRequestToken by remember { mutableIntStateOf(0) }
     var hmdReady by remember { mutableStateOf(false) }
     var planeUpdateVersion by remember { mutableIntStateOf(0) }
+
+    val stopHmdProvider: () -> Unit = {
+        val oldProv = hmdProviderRef.getAndSet(null)
+        val oldListener = hmdListenerRef.getAndSet(null)
+        if (oldProv != null) {
+            if (oldListener != null) runCatching { oldProv.removeListener(oldListener) }
+            runCatching { oldProv.stop() }
+        }
+    }
+
+    val startFreshHmdProvider: (String) -> Unit = { reason ->
+        stopHmdProvider()
+        val provider = HMDTrackingProvider()
+        val listener = DataProvider.DataListener<HMDTrackingData> { data ->
+            latestHmdRef.set(data)
+            hmdFrameCount.incrementAndGet()
+            val hp = data.hmdPose.position
+            if (!hmdReady && (hp.x != 0f || hp.y != 0f || hp.z != 0f)) {
+                hmdReady = true
+            }
+        }
+        hmdProviderRef.set(provider)
+        hmdListenerRef.set(listener)
+        val res = runCatching {
+            provider.addListener(listener)
+            provider.start()
+        }.getOrNull()
+        Log.i("KitchenMRGesture", "HMDTrackingProvider start ($reason): result=$res state=${provider.state} support=${provider.supportState}")
+    }
+
+    val stopHandProvider: () -> Unit = {
+        val oldProv = handProviderRef.getAndSet(null)
+        val oldListener = handListenerRef.getAndSet(null)
+        if (oldProv != null) {
+            if (oldListener != null) runCatching { oldProv.removeListener(oldListener) }
+            runCatching { oldProv.stop() }
+        }
+        latestHandRef.set(null)
+    }
+
+    val startFreshHandProvider: (String) -> Unit = { reason ->
+        stopHandProvider()
+        val provider = HandTrackingProvider()
+        val listener = DataProvider.DataListener<HandTrackingData> { data ->
+            latestHandRef.set(data)
+            handFrameCount.incrementAndGet()
+        }
+        handProviderRef.set(provider)
+        handListenerRef.set(listener)
+        val res = runCatching {
+            provider.addListener(listener)
+            provider.start()
+        }.getOrNull()
+        Log.i("KitchenMRGesture", "HandTrackingProvider start ($reason): result=$res state=${provider.state} support=${provider.supportState}")
+    }
 
     LaunchedEffect(gestureConfirmBanner) {
         if (gestureConfirmBanner != null) {
@@ -839,22 +916,24 @@ fun KitchenMRStage() {
         }
     }
 
-    DisposableEffect(Unit) {
-        val hmdListener = DataProvider.DataListener<HMDTrackingData> { data ->
-            latestHmdRef.set(data)
-            val hp = data.hmdPose.position
-            if (!hmdReady && (hp.x != 0f || hp.y != 0f || hp.z != 0f)) {
-                hmdReady = true
+    LaunchedEffect(spatialSceneReady) {
+        if (spatialSceneReady && !stageEnteredFallbackReady) {
+            delay(450L)
+            stageEnteredFallbackReady = true
+        }
+    }
+
+    val fullSpaceReady = spatialSceneReady && (isStageFocused || stageEnteredFallbackReady)
+
+    DisposableEffect(fullSpaceReady) {
+        if (!fullSpaceReady) {
+            onDispose { }
+        } else {
+            startFreshHmdProvider("fullSpaceReady focused=$isStageFocused")
+            onDispose {
+                stopHmdProvider()
+                latestHmdRef.set(null)
             }
-        }
-        runCatching {
-            hmdTrackingProvider.addListener(hmdListener)
-            hmdTrackingProvider.start()
-        }
-        onDispose {
-            runCatching { hmdTrackingProvider.removeListener(hmdListener) }
-            runCatching { hmdTrackingProvider.stop() }
-            latestHmdRef.set(null)
         }
     }
 
@@ -871,22 +950,19 @@ fun KitchenMRStage() {
         }
     }
 
-    DisposableEffect(state.isMrHandGestureEnabled) {
+    DisposableEffect(fullSpaceReady, state.isMrHandGestureEnabled) {
         if (!state.isMrHandGestureEnabled) {
+            stopHandProvider()
             gestureEngine.reset()
             owner.palmHudRigRoot?.enabled = false
             gesturePrimingState = GesturePrimingState()
             onDispose { }
+        } else if (!fullSpaceReady) {
+            onDispose { }
         } else {
-            val handListener = DataProvider.DataListener<HandTrackingData> { data -> latestHandRef.set(data) }
-            runCatching {
-                handTrackingProvider.addListener(handListener)
-                handTrackingProvider.start()
-            }
+            startFreshHandProvider("fullSpaceReady focused=$isStageFocused")
             onDispose {
-                runCatching { handTrackingProvider.removeListener(handListener) }
-                runCatching { handTrackingProvider.stop() }
-                latestHandRef.set(null)
+                stopHandProvider()
                 gestureEngine.reset()
                 owner.palmHudRigRoot?.enabled = false
                 gesturePrimingState = GesturePrimingState()
@@ -894,95 +970,141 @@ fun KitchenMRStage() {
         }
     }
 
-    LaunchedEffect(owner, state.isMrHandGestureEnabled) {
-        if (!state.isMrHandGestureEnabled) return@LaunchedEffect
-        var permPollCounter = 0
-        while (isActive && state.isMrHandGestureEnabled) {
-            if (!state.isMrHandPermissionGranted) {
-                permPollCounter++
-                if (permPollCounter % 40 == 0) {
-                    state.isMrHandPermissionGranted = ContextCompat.checkSelfPermission(
-                        context,
-                        PERM_HAND_TRACKING,
-                    ) == PackageManager.PERMISSION_GRANTED
+    LaunchedEffect(owner, fullSpaceReady, isStageFocused, state.isMrHandGestureEnabled) {
+        if (!fullSpaceReady) return@LaunchedEffect
+        var loopCounter = 0
+        var lastHmdRestartAt = SystemClock.elapsedRealtime()
+        var lastHandRestartAt = SystemClock.elapsedRealtime()
+
+        // When focus settles on Stage, ensure any stalled pre-focus provider gets a clean restart
+        if (isStageFocused) {
+            if (hmdFrameCount.get() == 0) {
+                lastHmdRestartAt = SystemClock.elapsedRealtime()
+                startFreshHmdProvider("stageFocused")
+            }
+            if (state.isMrHandGestureEnabled && handFrameCount.get() == 0) {
+                lastHandRestartAt = SystemClock.elapsedRealtime()
+                startFreshHandProvider("stageFocused")
+            }
+        }
+
+        while (isActive) {
+            val nowMs = SystemClock.elapsedRealtime()
+            loopCounter++
+
+            if (loopCounter % 30 == 0) {
+                val hmdProv = hmdProviderRef.get()
+                val hmdBadState = hmdProv == null ||
+                    hmdProv.state == DataProvider.State.STOPPED ||
+                    hmdProv.state == DataProvider.State.CREATED
+                val hmdStalled = !hmdReady && (nowMs - lastHmdRestartAt) >= 900L
+                if (hmdBadState || hmdStalled) {
+                    lastHmdRestartAt = nowMs
+                    startFreshHmdProvider("watchdog bad=$hmdBadState frames=${hmdFrameCount.get()}")
+                }
+
+                if (state.isMrHandGestureEnabled) {
+                    val granted = ContextCompat.checkSelfPermission(context, PERM_HAND_TRACKING) ==
+                        PackageManager.PERMISSION_GRANTED
+                    state.isMrHandPermissionGranted = granted
+                    val handProv = handProviderRef.get()
+                    val handBadState = handProv == null ||
+                        handProv.state == DataProvider.State.STOPPED ||
+                        handProv.state == DataProvider.State.CREATED
+                    val handStalled = granted && handFrameCount.get() == 0 && (nowMs - lastHandRestartAt) >= 1100L
+                    if (handBadState || handStalled) {
+                        lastHandRestartAt = nowMs
+                        startFreshHandProvider("watchdog bad=$handBadState frames=${handFrameCount.get()}")
+                    }
                 }
             }
 
-            val handData = latestHandRef.get() ?: runCatching { handTrackingProvider.latestData }.getOrNull()
-            val hmdData = latestHmdRef.get() ?: runCatching { hmdTrackingProvider.latestData }.getOrNull()
-            if (hmdData != null) {
-                val hmdRot = hmdData.hmdPose.rotation
-                val headSnapshot = HeadPoseSnapshot(
-                    position = hmdData.hmdPose.position.toVec3(),
-                    forward = hmdRot.rotateVector(Vector3(0f, 0f, -1f)).toVec3(),
-                    up = hmdRot.rotateVector(Vector3(0f, 1f, 0f)).toVec3(),
-                    right = hmdRot.rotateVector(Vector3(1f, 0f, 0f)).toVec3(),
-                )
-                val leftSnap = toSkeletonSnapshot(
-                    pose = handData?.left,
-                    pinchValue = handData?.leftPinch?.pinchValue ?: 0f,
-                    isLeft = true,
-                )
-                val rightSnap = toSkeletonSnapshot(
-                    pose = handData?.right,
-                    pinchValue = handData?.rightPinch?.pinchValue ?: 0f,
-                    isLeft = false,
-                )
-                val ringingTargets = owner.collectRingingClockTargets(state)
-                val frame = gestureEngine.update(
-                    timestampMs = SystemClock.elapsedRealtime(),
-                    head = headSnapshot,
-                    leftHand = leftSnap,
-                    rightHand = rightSnap,
-                    ringingClocks = ringingTargets,
-                )
+            if (state.isMrHandGestureEnabled) {
+                val handProv = handProviderRef.get()
+                val hmdProv = hmdProviderRef.get()
+                val handData = latestHandRef.get() ?: runCatching { handProv?.latestData }.getOrNull()
+                val hmdData = latestHmdRef.get() ?: runCatching { hmdProv?.latestData }.getOrNull()
+                if (hmdData != null) {
+                    val hmdRot = hmdData.hmdPose.rotation
+                    val headSnapshot = HeadPoseSnapshot(
+                        position = hmdData.hmdPose.position.toVec3(),
+                        forward = hmdRot.rotateVector(Vector3(0f, 0f, -1f)).toVec3(),
+                        up = hmdRot.rotateVector(Vector3(0f, 1f, 0f)).toVec3(),
+                        right = hmdRot.rotateVector(Vector3(1f, 0f, 0f)).toVec3(),
+                    )
+                    val leftSnap = toSkeletonSnapshot(
+                        pose = handData?.left,
+                        pinchValue = handData?.leftPinch?.takeIf { it.isReady }?.pinchValue ?: 0f,
+                        isLeft = true,
+                    )
+                    val rightSnap = toSkeletonSnapshot(
+                        pose = handData?.right,
+                        pinchValue = handData?.rightPinch?.takeIf { it.isReady }?.pinchValue ?: 0f,
+                        isLeft = false,
+                    )
+                    val ringingTargets = owner.collectRingingClockTargets(state)
+                    val frame = gestureEngine.update(
+                        timestampMs = nowMs,
+                        head = headSnapshot,
+                        leftHand = leftSnap,
+                        rightHand = rightSnap,
+                        ringingClocks = ringingTargets,
+                    )
 
-                owner.updatePalmHudTransform(frame.palmHud)
-                if (frame.palmHud.visible && state.isMrGestureGuideVisible) {
-                    state.dismissMrGestureGuide()
-                }
+                    owner.updatePalmHudTransform(frame.palmHud, hmdData)
+                    if (loopCounter % 40 == 0 && (leftSnap != null || rightSnap != null)) {
+                        val lThumb = leftSnap?.let { gestureEngine.isThumbsUpPose(it, headSnapshot.up) } ?: false
+                        val rThumb = rightSnap?.let { gestureEngine.isThumbsUpPose(it, headSnapshot.up) } ?: false
+                        val lWrist = leftSnap?.let { gestureEngine.isLookingAtWrist(headSnapshot, it, frame.palmHud.visible && frame.palmHud.isLeftWrist) } ?: false
+                        val rWrist = rightSnap?.let { gestureEngine.isLookingAtWrist(headSnapshot, it, frame.palmHud.visible && !frame.palmHud.isLeftWrist) } ?: false
+                        Log.i(
+                            "KitchenMRGesture",
+                            "diag head=(${"%.2f".format(headSnapshot.position.x)},${"%.2f".format(headSnapshot.position.y)},${"%.2f".format(headSnapshot.position.z)}) " +
+                                "L=(present=${leftSnap != null},thumbUp=$lThumb,wrist=$lWrist,pinch=${"%.2f".format(leftSnap?.pinchValue ?: 0f)}) " +
+                                "R=(present=${rightSnap != null},thumbUp=$rThumb,wrist=$rWrist,pinch=${"%.2f".format(rightSnap?.pinchValue ?: 0f)}) " +
+                                "hud=(vis=${frame.palmHud.visible},left=${frame.palmHud.isLeftWrist}) prime=${frame.priming.kind}",
+                        )
+                    }
 
-                val prevPriming = gesturePrimingState
-                if (
-                    frame.priming.kind != prevPriming.kind ||
-                    abs(frame.priming.progress - prevPriming.progress) >= 0.05f
-                ) {
-                    gesturePrimingState = frame.priming
-                }
+                    val prevPriming = gesturePrimingState
+                    if (
+                        frame.priming.kind != prevPriming.kind ||
+                        abs(frame.priming.progress - prevPriming.progress) >= 0.05f
+                    ) {
+                        gesturePrimingState = frame.priming
+                    }
 
-                when (val action = frame.action) {
-                    is HandGestureAction.NextStep -> {
-                        state.dismissMrGestureGuide()
-                        val recipe = state.activeGuideRecipe
-                        if (recipe != null && state.activeGuideStepIndex < recipe.steps.lastIndex) {
-                            state.moveGuideStep(+1)
-                            runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateSuccess) }
-                            gestureConfirmBanner = "${action.sourceLabel} · 第 ${state.activeGuideStepIndex + 1} 步" to true
-                        } else {
-                            runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
-                            gestureConfirmBanner = "已是最后一步" to false
+                    when (val action = frame.action) {
+                        is HandGestureAction.NextStep -> {
+                            val recipe = state.activeGuideRecipe
+                            if (recipe != null && state.activeGuideStepIndex < recipe.steps.lastIndex) {
+                                state.moveGuideStep(+1)
+                                runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateSuccess) }
+                                gestureConfirmBanner = "${action.sourceLabel} · 第 ${state.activeGuideStepIndex + 1} 步" to true
+                            } else {
+                                runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
+                                gestureConfirmBanner = "已是最后一步" to false
+                            }
                         }
-                    }
-                    is HandGestureAction.PrevStep -> {
-                        state.dismissMrGestureGuide()
-                        val recipe = state.activeGuideRecipe
-                        if (recipe != null && state.activeGuideStepIndex > 0) {
-                            state.moveGuideStep(-1)
-                            runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
-                            gestureConfirmBanner = "${action.sourceLabel} · 第 ${state.activeGuideStepIndex + 1} 步" to true
-                        } else {
-                            runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
-                            gestureConfirmBanner = "已是第一步" to false
+                        is HandGestureAction.PrevStep -> {
+                            val recipe = state.activeGuideRecipe
+                            if (recipe != null && state.activeGuideStepIndex > 0) {
+                                state.moveGuideStep(-1)
+                                runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
+                                gestureConfirmBanner = "${action.sourceLabel} · 第 ${state.activeGuideStepIndex + 1} 步" to true
+                            } else {
+                                runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
+                                gestureConfirmBanner = "已是第一步" to false
+                            }
                         }
-                    }
-                    is HandGestureAction.SilenceAlarm -> {
-                        state.dismissMrGestureGuide()
-                        if (state.silenceAnyRingingAlarm(action.timerId)) {
-                            runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateSuccess) }
-                            gestureConfirmBanner = "${action.sourceLabel} · 闹钟已停" to true
+                        is HandGestureAction.SilenceAlarm -> {
+                            if (state.silenceAnyRingingAlarm(action.timerId)) {
+                                runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateSuccess) }
+                                gestureConfirmBanner = "${action.sourceLabel} · 闹钟已停" to true
+                            }
                         }
+                        null -> Unit
                     }
-                    null -> Unit
                 }
             }
             delay(25L)
@@ -994,7 +1116,16 @@ fun KitchenMRStage() {
         if (state.mrSavedPoses.values.none { it.dockedToSurface || it.userCustomized }) {
             state.mrSavedPoses.clear()
         }
-        runCatching { navigator.minimizeWindowContainer(MAIN_WINDOW_CONTAINER_ID) }
+    }
+
+    LaunchedEffect(isStageFocused) {
+        for (attempt in 0 until 25) {
+            if (!state.isInMrStage) break
+            val minimized = runCatching { navigator.minimizeWindowContainer(MAIN_WINDOW_CONTAINER_ID) }
+                .getOrDefault(false)
+            if (minimized) break
+            delay(80L)
+        }
     }
 
     LaunchedEffect(hmdReady) {
@@ -1193,6 +1324,9 @@ fun KitchenMRStage() {
                 owner.saveAllPoses(state)
                 state.persistMrSavedPoses()
             }
+            spatialSceneReady = false
+            stopHandProvider()
+            stopHmdProvider()
             runCatching { navigator.restoreWindowContainer(MAIN_WINDOW_CONTAINER_ID) }
             state.isInMrStage = false
             runCatching { PlaneTrackingManager.stop() }
@@ -1204,7 +1338,7 @@ fun KitchenMRStage() {
     val floatingVideoPanelSize = panelSize(480.dp, Dp.Unspecified)
     val clockDialCardSize = panelSize(Dp.Unspecified, Dp.Unspecified)
     val controlDockPanelSize = panelSize(472.dp, Dp.Unspecified)
-    val palmHudPanelSize = panelSize(296.dp, Dp.Unspecified)
+    val palmHudPanelSize = panelSize(324.dp, Dp.Unspecified)
     val gestureFeedbackPanelSize = panelSize(320.dp, Dp.Unspecified)
 
     val stepGlassStyle = AttachmentPanelStyle(
@@ -1329,8 +1463,11 @@ fun KitchenMRStage() {
                     alignment = AttachmentPanelComponent.Alignment.CENTER,
                     style = objCardGlassStyle,
                 ) {
-                    MrPalmMiniHudContent(
+                    MrWristTimerHudContent(
                         state = state,
+                        onUserInteract = {
+                            gestureEngine.notifyWristHudInteraction(SystemClock.elapsedRealtime())
+                        },
                         onActionToast = { msg -> gestureConfirmBanner = msg to true },
                     )
                 }
@@ -1432,18 +1569,15 @@ fun KitchenMRStage() {
                 )
                 workspaceRoot.addChild(dockRig)
 
-                // 5. Left-Hand Palm Mini HUD
-                val handRoot = Entity().apply { setName("HandTrackingStageRoot") }
-                owner.handTrackingRoot = handRoot
-                content.addEntity(handRoot)
-
+                // 5. Wrist-Glance Timer HUD (attached to workspaceRoot so local facing matches stage panels)
                 val palmHudRig = Entity().apply {
                     setName("PalmMiniHudRig")
-                    enabled = false
+                    components[TransformComponent::class.java]?.scaleVector = Vector3(0.64f, 0.64f, 0.64f)
                 }
                 owner.palmHudRigRoot = palmHudRig
                 attachments.entity(PANEL_ID_PALM_HUD)?.let { panel -> palmHudRig.addChild(panel) }
-                handRoot.addChild(palmHudRig)
+                palmHudRig.enabled = false
+                workspaceRoot.addChild(palmHudRig)
 
                 // 6. Camera-Attached Status, Toast, Voice & Off-Screen Alarm Capsule
                 val feedbackRig = Entity().apply {
@@ -1460,6 +1594,7 @@ fun KitchenMRStage() {
                 owner.restoreSavedOrDefaultPoses(state)
                 if (owner.stepMeasuredHeightPx > 0) owner.updatePanelGrabOffset("step", owner.stepMeasuredHeightPx)
                 if (owner.videoMeasuredHeightPx > 0) owner.updatePanelGrabOffset("video", owner.videoMeasuredHeightPx)
+                spatialSceneReady = true
             },
         )
     }
@@ -1603,7 +1738,7 @@ private fun MrHoloStepPanelContent(
                         }
                     }
                     Text(
-                        text = "左翻掌 呼出表盘 · 竖大拇指 下步/停铃 · 竖小拇指 上步",
+                        text = "抬手看手腕 调计时器 · 右手大拇指 下步 · 左手大拇指 上步",
                         style = PicoTheme.typography.bodyTiny,
                         color = PicoTheme.colorScheme.labelPrimary,
                     )
@@ -2795,11 +2930,13 @@ private fun DockIconToggle(
 }
 
 /**
- * Compact wet-hand mini watch-HUD projected above the user's open left palm.
+ * Adjustable Wrist-Glance Timer HUD projected above the user's raised wrist.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MrPalmMiniHudContent(
+private fun MrWristTimerHudContent(
     state: CookingStateHolder,
+    onUserInteract: () -> Unit,
     onActionToast: (String) -> Unit,
 ) {
     val recipe = state.activeGuideRecipe
@@ -2808,49 +2945,44 @@ private fun MrPalmMiniHudContent(
     val dishTextColor = dishPalette.adaptiveTextColor()
     val audioEffectPlayer = LocalAudioEffectPlayer.current
 
-    if (recipe == null || step == null) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .mrReadablePanelSurface(cornerRadius = 24.dp)
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                painter = KitchenIcons.ChefPot,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = KitchenColors.adaptiveChampagne(),
-            )
-            Text(
-                text = "请先选择菜谱",
-                style = PicoTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = PicoTheme.colorScheme.labelPrimary,
-            )
+    val timers = state.activeTimers
+    var selectedTimerId by remember { mutableStateOf<String?>(null) }
+    var isCreatingNew by remember { mutableStateOf(false) }
+
+    val ringingTimer = timers.firstOrNull { it.isRinging }
+    val selectedTimer = remember(timers, selectedTimerId, ringingTimer) {
+        when {
+            ringingTimer != null -> ringingTimer
+            selectedTimerId != null -> timers.firstOrNull { it.id == selectedTimerId }
+                ?: state.soonestActiveTimer
+                ?: timers.firstOrNull()
+            else -> state.soonestActiveTimer ?: timers.firstOrNull()
         }
-        return
     }
 
-    val stepIndex = state.activeGuideStepIndex
-    val isLastStep = stepIndex >= recipe.steps.lastIndex
-    val ringingTimer = state.activeTimers.firstOrNull { it.isRinging }
-    val stepTimer = state.findTimerForStep(recipe.id, step.index)
-    val displayTimer = ringingTimer ?: state.soonestActiveTimer
-    val timerColor = when {
-        ringingTimer != null -> KitchenColors.adaptiveRose()
-        displayTimer?.isWarningSoon == true -> KitchenColors.adaptiveAmber()
-        else -> KitchenColors.adaptiveSage()
+    LaunchedEffect(timers.isEmpty()) {
+        if (timers.isEmpty()) {
+            isCreatingNew = false
+        }
+    }
+
+    val showCreator = isCreatingNew || selectedTimer == null
+    val headerAccent = when {
+        !showCreator && (selectedTimer!!.isRinging || selectedTimer.status == TimerRiskStatus.OVERTIME) ->
+            KitchenColors.adaptiveRose()
+        !showCreator && selectedTimer!!.isWarningSoon -> KitchenColors.adaptiveAmber()
+        !showCreator -> KitchenColors.adaptiveSage()
+        else -> dishPalette.accent
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .mrReadablePanelSurface(cornerRadius = 24.dp, accentRim = dishPalette.accent)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .mrReadablePanelSurface(cornerRadius = 24.dp, accentRim = headerAccent)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
+        // Header: Wrist Timer title, +New / Back toggle, and Summon-Panels button
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -2860,50 +2992,73 @@ private fun MrPalmMiniHudContent(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .background(dishPalette.accent, CircleShape),
+                Icon(
+                    painter = KitchenIcons.AlarmClock,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = if (showCreator) dishTextColor else headerAccent,
                 )
                 Text(
-                    text = "${stepIndex + 1}/${recipe.steps.size}",
-                    style = PicoTheme.typography.labelMedium,
+                    text = "腕上计时",
+                    style = PicoTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    color = dishTextColor,
+                    color = PicoTheme.colorScheme.labelPrimary,
                 )
-                Text(
-                    text = step.heatLevel,
-                    style = PicoTheme.typography.bodyTiny,
-                    color = KitchenColors.adaptiveAmber(),
-                    fontWeight = FontWeight.SemiBold,
-                )
+                if (recipe != null) {
+                    Text(
+                        text = "${state.activeGuideStepIndex + 1}/${recipe.steps.size}",
+                        style = PicoTheme.typography.bodyTiny,
+                        fontWeight = FontWeight.SemiBold,
+                        color = dishTextColor,
+                        modifier = Modifier
+                            .background(KitchenColors.GlassControlSubtle, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
             }
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (displayTimer != null) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            painter = KitchenIcons.TimerClock,
-                            contentDescription = null,
-                            modifier = Modifier.size(13.dp),
-                            tint = timerColor,
-                        )
-                        Text(
-                            text = TimeFormat.formatClock(displayTimer.remainingSeconds),
-                            style = PicoTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = timerColor,
-                        )
-                    }
+                if (showCreator && timers.isNotEmpty()) {
+                    Button(
+                        onClick = {
+                            onUserInteract()
+                            isCreatingNew = false
+                            runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
+                        },
+                        size = ButtonDefaults.Small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = KitchenColors.GlassControlFill,
+                            contentColor = PicoTheme.colorScheme.labelPrimary,
+                        ),
+                    ) { Text("返回(${timers.size})") }
+                } else if (!showCreator && timers.size < MAX_MR_CLOCK_SLOTS) {
+                    Button(
+                        onClick = {
+                            onUserInteract()
+                            isCreatingNew = true
+                            runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
+                        },
+                        size = ButtonDefaults.Small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = KitchenColors.GlassControlFill,
+                            contentColor = PicoTheme.colorScheme.labelPrimary,
+                        ),
+                        leadingIcon = {
+                            Icon(
+                                painter = KitchenIcons.PlusMark,
+                                contentDescription = null,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        },
+                    ) { Text("新建") }
                 }
+
                 IconButton(
                     onClick = {
+                        onUserInteract()
                         state.mrSummonPanelsToken++
                         runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
                     },
@@ -2922,154 +3077,363 @@ private fun MrPalmMiniHudContent(
             }
         }
 
-        Text(
-            text = step.title,
-            style = PicoTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = PicoTheme.colorScheme.labelPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Button(
-                modifier = Modifier
-                    .weight(0.8f)
-                    .height(40.dp),
-                enabled = stepIndex > 0,
-                onClick = {
-                    state.moveGuideStep(-1)
-                    runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
-                    onActionToast("掌心表盘 · 第 ${state.activeGuideStepIndex + 1} 步")
-                },
-                size = ButtonDefaults.Small,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = KitchenColors.GlassControlFill,
-                    contentColor = PicoTheme.colorScheme.labelPrimary,
-                ),
-                leadingIcon = {
-                    Icon(
-                        painter = KitchenIcons.ChevronLeft,
-                        contentDescription = "上步",
-                        modifier = Modifier.size(14.dp),
-                    )
-                },
-            ) { Text("上") }
-
-            if (isLastStep) {
-                Button(
-                    modifier = Modifier
-                        .weight(1.05f)
-                        .height(40.dp),
-                    onClick = {
-                        state.completeCurrentDishCheckIn()
-                        runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateSuccess) }
-                    },
-                    size = ButtonDefaults.Small,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = KitchenColors.SageBright,
-                        contentColor = KitchenColors.InkDark,
-                    ),
-                ) { Text("出锅", fontWeight = FontWeight.Bold) }
-            } else {
-                Button(
-                    modifier = Modifier
-                        .weight(1.05f)
-                        .height(40.dp),
-                    onClick = {
-                        state.moveGuideStep(+1)
-                        runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateSuccess) }
-                        onActionToast("掌心表盘 · 第 ${state.activeGuideStepIndex + 1} 步")
-                    },
-                    size = ButtonDefaults.Small,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = KitchenColors.PearlPrimary,
-                        contentColor = KitchenColors.InkDark,
-                    ),
-                    trailingIcon = {
-                        Icon(
-                            painter = KitchenIcons.ChevronRight,
-                            contentDescription = "下步",
-                            modifier = Modifier.size(14.dp),
+        if (!showCreator && timers.size > 1) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                timers.take(MAX_MR_CLOCK_SLOTS).forEachIndexed { idx, item ->
+                    val isSelected = item.id == selectedTimer!!.id
+                    val pillColor = when {
+                        item.isRinging || item.status == TimerRiskStatus.OVERTIME -> KitchenColors.adaptiveRose()
+                        isSelected -> KitchenColors.InkDark
+                        else -> PicoTheme.colorScheme.labelPrimary
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (isSelected) KitchenColors.PearlPrimary else KitchenColors.GlassControlSubtle,
+                            )
+                            .clickable {
+                                onUserInteract()
+                                selectedTimerId = item.id
+                                runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${idx + 1}. ${TimeFormat.formatClock(item.remainingSeconds)}",
+                            style = PicoTheme.typography.bodyTiny,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = pillColor,
                         )
-                    },
-                ) { Text("下步", fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+        }
+
+        if (showCreator) {
+            val existingStepTimer = state.findTimerForStep(recipe?.id, step?.index)
+            val canBindCurrentStep = recipe != null && step != null && existingStepTimer == null
+            val defaultSec = remember(recipe?.id, step?.index, canBindCurrentStep) {
+                if (canBindCurrentStep) step!!.durationSeconds.coerceIn(10, 3600) else 180
+            }
+            var draftSec by remember(recipe?.id, step?.index, isCreatingNew) {
+                mutableIntStateOf(defaultSec)
             }
 
-            IconButton(
-                onClick = {
-                    state.requestToggleVideoPlayPause()
-                    runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
-                    onActionToast(if (state.isVideoCurrentlyPlaying) "已暂停视频" else "已播放视频")
-                },
-                size = IconButtonDefaults.Small,
-                colors = IconButtonDefaults.iconButtonColors(
-                    containerColor = KitchenColors.GlassControlFill,
-                    contentColor = PicoTheme.colorScheme.labelPrimary,
-                ),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    painter = if (state.isVideoCurrentlyPlaying) KitchenIcons.PauseBars else KitchenIcons.PlayTriangle,
-                    contentDescription = "播停视频",
-                    modifier = Modifier.size(14.dp),
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (canBindCurrentStep) "本步：${step!!.title}" else "新建腕上定时",
+                        style = PicoTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PicoTheme.colorScheme.labelPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "滑动或点按按钮调节时长",
+                        style = PicoTheme.typography.bodyTiny,
+                        color = PicoTheme.colorScheme.labelSecondary,
+                    )
+                }
+                Text(
+                    text = TimeFormat.formatClock(draftSec),
+                    style = PicoTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = dishTextColor,
                 )
             }
 
-            when {
-                ringingTimer != null -> {
+            Slider(
+                value = draftSec.coerceAtMost(1800).toFloat(),
+                onValueChange = { raw ->
+                    onUserInteract()
+                    draftSec = ((raw / 10f).roundToInt() * 10).coerceIn(10, 1800)
+                },
+                valueRange = 10f..1800f,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                listOf(-60 to "-1分", -30 to "-30s", +30 to "+30s", +60 to "+1分").forEach { (delta, lbl) ->
+                    Button(
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onUserInteract()
+                            draftSec = (draftSec + delta).coerceIn(10, 7200)
+                            runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
+                        },
+                        size = ButtonDefaults.Small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = KitchenColors.GlassControlSubtle,
+                            contentColor = PicoTheme.colorScheme.labelPrimary,
+                        ),
+                    ) { Text(lbl) }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                listOf(60 to "1m", 180 to "3m", 300 to "5m", 600 to "10m").forEach { (sec, lbl) ->
+                    Button(
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onUserInteract()
+                            draftSec = sec
+                            runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
+                        },
+                        size = ButtonDefaults.Small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (draftSec == sec) KitchenColors.GlassControlFill else KitchenColors.GlassControlSubtle,
+                            contentColor = PicoTheme.colorScheme.labelPrimary,
+                        ),
+                    ) { Text(lbl) }
+                }
+            }
+
+            Button(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp),
+                onClick = {
+                    onUserInteract()
+                    if (canBindCurrentStep) {
+                        state.startCurrentStepTimer(durationOverrideSeconds = draftSec)
+                    } else {
+                        state.startNamedTimer(
+                            label = "腕上计时",
+                            durationSeconds = draftSec,
+                        )
+                    }
+                    isCreatingNew = false
+                    runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateSuccess) }
+                    onActionToast("腕上计时已开启 · ${TimeFormat.formatClock(draftSec)}")
+                },
+                size = ButtonDefaults.Small,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = KitchenColors.PearlPrimary,
+                    contentColor = KitchenColors.InkDark,
+                ),
+                leadingIcon = {
+                    Icon(
+                        painter = KitchenIcons.PlayTriangle,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                    )
+                },
+            ) {
+                Text("开始计时", fontWeight = FontWeight.Bold)
+            }
+        } else {
+            val active = selectedTimer!!
+            val timerAccent = when {
+                active.isRinging || active.status == TimerRiskStatus.OVERTIME -> KitchenColors.adaptiveRose()
+                active.isWarningSoon -> KitchenColors.adaptiveAmber()
+                else -> KitchenColors.adaptiveSage()
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = active.label,
+                        style = PicoTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PicoTheme.colorScheme.labelPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = when {
+                            active.isRinging -> "到点响铃中"
+                            active.status == TimerRiskStatus.OVERTIME -> "已超时"
+                            active.status == TimerRiskStatus.PAUSED -> "已暂停"
+                            active.isWarningSoon -> "即将到点"
+                            else -> "运行中"
+                        },
+                        style = PicoTheme.typography.bodyTiny,
+                        color = timerAccent,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = TimeFormat.formatClock(active.remainingSeconds),
+                        style = PicoTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = timerAccent,
+                    )
+                    SymbolicCircularProgressIndicator(
+                        progress = { active.progressFraction },
+                        progressSymbol = {
+                            Text(
+                                text = "${(active.progressFraction * 100).toInt()}%",
+                                style = PicoTheme.typography.bodyTiny,
+                            )
+                        },
+                    )
+                }
+            }
+
+            // Direct +/- Time Adjustment on Wrist
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                listOf(-60 to "-1分", -30 to "-30s", +30 to "+30s", +60 to "+1分").forEach { (delta, lbl) ->
+                    Button(
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onUserInteract()
+                            state.adjustTimerSeconds(active.id, delta)
+                            runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
+                        },
+                        size = ButtonDefaults.Small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = KitchenColors.GlassControlSubtle,
+                            contentColor = PicoTheme.colorScheme.labelPrimary,
+                        ),
+                    ) { Text(lbl) }
+                }
+            }
+
+            // Control Row: Pause/Resume + Reset + Delete (or Silence + +1m + Delete when ringing)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (active.isRinging) {
                     Button(
                         modifier = Modifier
-                            .weight(1.0f)
+                            .weight(1f)
                             .height(40.dp),
                         onClick = {
-                            state.silenceAnyRingingAlarm(ringingTimer.id)
+                            onUserInteract()
+                            state.acknowledgeTimerAlarm(active.id)
                             runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateSuccess) }
                             onActionToast("闹钟已停响")
                         },
                         size = ButtonDefaults.Small,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = KitchenColors.RoseAlert,
+                            containerColor = KitchenColors.PearlPrimary,
                             contentColor = KitchenColors.InkDark,
                         ),
                     ) { Text("停响", fontWeight = FontWeight.Bold) }
-                }
-                stepTimer != null -> {
+
                     Button(
                         modifier = Modifier
-                            .weight(1.0f)
+                            .weight(1f)
                             .height(40.dp),
                         onClick = {
-                            state.adjustTimerSeconds(stepTimer.id, 60)
+                            onUserInteract()
+                            state.adjustTimerSeconds(active.id, 60)
                             runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
-                            onActionToast("本步计时 +1分")
+                            onActionToast("已加时 1 分钟")
                         },
                         size = ButtonDefaults.Small,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = KitchenColors.GlassControlFill,
                             contentColor = PicoTheme.colorScheme.labelPrimary,
                         ),
-                    ) { Text("+1分", fontWeight = FontWeight.SemiBold) }
-                }
-                else -> {
+                    ) { Text("+1分") }
+                } else {
                     Button(
                         modifier = Modifier
-                            .weight(1.0f)
+                            .weight(1f)
                             .height(40.dp),
                         onClick = {
-                            state.startCurrentStepTimer()
-                            runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.StateSuccess) }
-                            onActionToast("已开始本步计时")
+                            onUserInteract()
+                            state.togglePauseTimer(active.id)
+                            runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
                         },
                         size = ButtonDefaults.Small,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = KitchenColors.GlassControlFill,
                             contentColor = PicoTheme.colorScheme.labelPrimary,
                         ),
-                    ) { Text("开计", fontWeight = FontWeight.SemiBold) }
+                        leadingIcon = {
+                            Icon(
+                                painter = if (active.status == TimerRiskStatus.PAUSED) {
+                                    KitchenIcons.PlayTriangle
+                                } else {
+                                    KitchenIcons.PauseBars
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        },
+                    ) {
+                        Text(if (active.status == TimerRiskStatus.PAUSED) "继续" else "暂停")
+                    }
+
+                    Button(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp),
+                        onClick = {
+                            onUserInteract()
+                            state.resetTimer(active.id)
+                            runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
+                            onActionToast("已重置计时")
+                        },
+                        size = ButtonDefaults.Small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = KitchenColors.GlassControlSubtle,
+                            contentColor = PicoTheme.colorScheme.labelPrimary,
+                        ),
+                        leadingIcon = {
+                            Icon(
+                                painter = KitchenIcons.UndoArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        },
+                    ) { Text("重置") }
+                }
+
+                IconButton(
+                    onClick = {
+                        onUserInteract()
+                        state.removeTimer(active.id)
+                        runCatching { audioEffectPlayer.playSystem(SpatialSoundEffect.OpClick) }
+                    },
+                    size = IconButtonDefaults.Small,
+                    colors = IconButtonDefaults.iconButtonColors(
+                        containerColor = KitchenColors.GlassControlSubtle,
+                        contentColor = PicoTheme.colorScheme.labelSecondary,
+                    ),
+                ) {
+                    Icon(
+                        painter = KitchenIcons.TrashBin,
+                        contentDescription = "删除计时器",
+                        modifier = Modifier.size(15.dp),
+                    )
                 }
             }
         }
@@ -3147,17 +3511,18 @@ private fun MrGestureFeedbackCapsule(
 
     val accent = when {
         confirmBanner != null -> if (confirmBanner.second) KitchenColors.adaptiveSage() else dishPalette.adaptiveTextColor()
-        priming.kind == GesturePrimingKind.THUMBS_UP_NEXT -> KitchenColors.adaptiveSage()
-        priming.kind == GesturePrimingKind.PINKY_UP_PREV -> dishPalette.adaptiveTextColor()
+        priming.kind == GesturePrimingKind.RIGHT_THUMBS_UP_NEXT -> KitchenColors.adaptiveSage()
+        priming.kind == GesturePrimingKind.LEFT_THUMBS_UP_PREV -> dishPalette.adaptiveTextColor()
         priming.kind == GesturePrimingKind.THUMBS_UP_SILENCE_ALARM -> KitchenColors.adaptiveRose()
-        priming.kind != GesturePrimingKind.NONE -> dishPalette.adaptiveTextColor()
+        priming.kind == GesturePrimingKind.WRIST_TIMER_HUD -> KitchenColors.adaptiveIce()
         else -> KitchenColors.adaptiveIce()
     }
     val iconPainter = when {
         confirmBanner != null -> KitchenIcons.CheckMark
-        priming.kind == GesturePrimingKind.THUMBS_UP_NEXT -> KitchenIcons.ThumbsUp
+        priming.kind == GesturePrimingKind.RIGHT_THUMBS_UP_NEXT -> KitchenIcons.ThumbsUp
+        priming.kind == GesturePrimingKind.LEFT_THUMBS_UP_PREV -> KitchenIcons.ThumbsUp
         priming.kind == GesturePrimingKind.THUMBS_UP_SILENCE_ALARM -> KitchenIcons.ThumbsUp
-        priming.kind != GesturePrimingKind.NONE -> KitchenIcons.HandGesture
+        priming.kind == GesturePrimingKind.WRIST_TIMER_HUD -> KitchenIcons.AlarmClock
         else -> KitchenIcons.SparkleAi
     }
     val displayText = confirmBanner?.first

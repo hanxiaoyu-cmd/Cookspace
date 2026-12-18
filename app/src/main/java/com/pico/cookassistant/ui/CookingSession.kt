@@ -147,6 +147,8 @@ class CookingStateHolder(context: Context) {
     var isMrHandPermissionGranted by mutableStateOf(false)
     var hasSeenMrGestureGuide by mutableStateOf(false)
     var isMrGestureGuideVisible by mutableStateOf(false)
+    var hasCompletedAppOnboarding by mutableStateOf(false)
+    var isAppOnboardingVisible by mutableStateOf(false)
     val mrExpandedClockSlots = mutableStateListOf<Int>()
     var mrVideoScale by mutableFloatStateOf(1.10f)
     var mrStepScale by mutableFloatStateOf(1.00f)
@@ -190,6 +192,8 @@ class CookingStateHolder(context: Context) {
         cookingHistory.addAll(store.loadCookingHistory())
         hasSeenMrGestureGuide = store.loadHasSeenMrGestureGuide()
         isMrGestureGuideVisible = !hasSeenMrGestureGuide
+        hasCompletedAppOnboarding = store.loadHasCompletedAppOnboarding()
+        isAppOnboardingVisible = !hasCompletedAppOnboarding
         loadPersistedMrPoses()
 
         startMonotonicTimerTicker()
@@ -214,6 +218,18 @@ class CookingStateHolder(context: Context) {
 
     fun showMrGestureGuide() {
         isMrGestureGuideVisible = true
+    }
+
+    fun completeAppOnboarding() {
+        isAppOnboardingVisible = false
+        if (!hasCompletedAppOnboarding) {
+            hasCompletedAppOnboarding = true
+            store.saveHasCompletedAppOnboarding(true)
+        }
+    }
+
+    fun reopenAppOnboarding() {
+        isAppOnboardingVisible = true
     }
 
     fun persistMrSavedPoses() {
@@ -635,6 +651,15 @@ class CookingStateHolder(context: Context) {
 
     fun addMinuteToTimer(timerId: String) {
         adjustTimerSeconds(timerId, 60)
+    }
+
+    fun resetTimer(timerId: String) {
+        timerEngine.resetTimer(timerId)
+        if (activeAlertDialogEvent?.timerId == timerId) {
+            activeAlertDialogEvent = null
+        }
+        refreshTimersNow()
+        showToast("已重置倒计时", 1800L)
     }
 
     fun acknowledgeTimerAlarm(timerId: String) {

@@ -1,14 +1,14 @@
-## CookAssistant Spatial Project Architecture & Onboarding Notes
+## Cookspace Spatial Project Architecture & Onboarding Notes
 
 ### What This Project Does
-**厨房空间助手 (`CookAssistant`, `com.pico.cookassistant`)** is a PICO OS 6 Spatial & Mixed Reality kitchen cooking assistant built on **PICO Spatial SDK `6.3.4`**, **Kotlin `2.1.20`**, and **Android `minSdk 35` / `compileSdk 35`** (`arm64-v8a`) with zero heavy third-party runtime dependencies.
+**Cookspace (`com.pico.cookassistant`, `v1.0.0`)** is a PICO OS 6 Spatial & Mixed Reality kitchen cooking assistant built on **PICO Spatial SDK `6.3.4`**, **Kotlin `2.1.20`**, and **Android `minSdk 35` / `compileSdk 35`** (`arm64-v8a`) with zero heavy third-party runtime dependencies.
 
 See [README.md](./README.md) for quick start and [HANDOVER.md](./HANDOVER.md) for full technical handover notes.
 
 ### Spatial Containers & UI Rules
 - **SpatialUI-Only Hard Constraint**: All UI is built strictly with `com.pico.spatial.ui.*` wrapped in `PicoTheme`. `androidx.compose.material` / `material3` / `MaterialTheme` are forbidden.
-- **Shared Space (`DefaultWindowContainer`)**: Frosted-glass planar main window (`1040x700 dp`, `materialbackground=1`, `WorldScale.Dynamic`) with external floating `TabBar` (`NumberBadge`), `14°` Y-axis tilted right-wing `Subwindow` (`TimerSidebarPanel`), and bottom floating `Toolbar`.
-- **Full-Space MR (`Stage` — `KitchenMRStage`)**: Opened with `StageStyle.Mixed` (VST color passthrough) and `UpperLimbRenderMode.Visible` (real hand & forearm occlusion), featuring silent wall/countertop plane snapping (`PlaneTrackingManager`), objects-first Tripo-V3.1 3D ceramic prep bowl (`asset://mr_ingredient_bowl.glb`) and up to 4 3D aluminum timer clocks (`asset://mr_clock_timer.glb`) with `SpatialAudioMode.OBJECT` positional chimes, resizable floating video panel (`45` min stream TTL + auto-refresh), and PICO 26-joint hand-tracking air gestures + Left-Hand Palm Mini HUD (`KitchenHandGestureEngine`).
+- **Shared Space (`DefaultWindowContainer`)**: Frosted-glass planar main window (`1120x680 dp`, `materialbackground=1`, `WorldScale.Dynamic`) with 3-tab external floating `TabBar` (`菜谱` / `跟做` / `设置` with `NumberBadge`), bilateral `14°` Y-axis tilted `Subwindow`s (`KitchenPrepWingCabin` left wing + `KitchenSideWingCabin` right wing), and skippable 4-step `AppOnboardingSheet`.
+- **Full-Space MR (`Stage` — `KitchenMRStage`)**: Opened with `StageStyle.Mixed` (VST color passthrough) and `UpperLimbRenderMode.Visible` (real hand & forearm occlusion), featuring an explicit `挂墙` toggle (wall-snap vs free hover via `PlaneTrackingManager`), expandable 2D Canvas spatial timer clocks (`96.dp` dial <-> `292.dp` controls, up to 4 slots with `SpatialAudioMode.OBJECT` positional chimes), resizable floating video panel (`45` min stream TTL + auto-refresh), and PICO 26-joint hand-tracking (`KitchenHandGestureEngine`: Left Thumbs-Up = Prev Step, Right Thumbs-Up = Next Step / Silence Alarm, Raised Wrist Glance = Adjustable Wrist Timer HUD).
 
 ### Key Files
 - `app/src/main/java/com/pico/cookassistant/Main.kt`: Declares `DefaultWindowContainer` and `KitchenMRStage`.
@@ -21,7 +21,7 @@ See [README.md](./README.md) for quick start and [HANDOVER.md](./HANDOVER.md) fo
 
 ### Build, Test, and Run
 ```powershell
-.\gradlew.bat testDebugUnitTest assembleDebug
-pico-cli app install app\build\outputs\apk\debug\app-debug.apk --replace
+.\gradlew.bat testDebugUnitTest assembleRelease assembleDebug
+pico-cli app install app\build\outputs\apk\release\app-release.apk --replace
 pico-cli app launch com.pico.cookassistant
 ```

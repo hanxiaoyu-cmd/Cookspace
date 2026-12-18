@@ -72,9 +72,9 @@ data class RingingClockTarget(
 
 enum class GesturePrimingKind {
     NONE,
-    PALM_HUD,
-    THUMBS_UP_NEXT,
-    PINKY_UP_PREV,
+    WRIST_TIMER_HUD,
+    RIGHT_THUMBS_UP_NEXT,
+    LEFT_THUMBS_UP_PREV,
     THUMBS_UP_SILENCE_ALARM,
 }
 
@@ -89,6 +89,7 @@ data class PalmHudTransform(
     val position: Vec3 = Vec3(0f, 0f, 0f),
     val yawDeg: Float = 0f,
     val pitchDeg: Float = 0f,
+    val isLeftWrist: Boolean = true,
 )
 
 sealed class HandGestureAction(val sourceLabel: String) {
@@ -106,47 +107,66 @@ data class HandGestureFrameOutput(
 )
 
 /**
- * Pure-JVM anti-false-trigger hand gesture & left-palm mini HUD state machine for kitchen MR.
- * Designed for Robust Mode (防误触稳健模式): requires sustained holds or deliberate raised swipes
- * with hysteresis and refractory cooldowns so stirring, chopping, or pot-holding never false-fires.
+ * Pure-JVM anti-false-trigger hand gesture & wrist-glance timer HUD state machine for kitchen MR.
+ * - Right hand steady Thumbs-Up -> Next Step
+ * - Left hand steady Thumbs-Up -> Previous Step
+ * - Ringing alarm active -> either hand steady Thumbs-Up silences alarm in place
+ * - Raise wrist into gaze (watch-checking dorsal glance or inner-wrist glance) -> Adjustable Wrist Timer HUD
  */
 class KitchenHandGestureEngine {
     companion object {
-        const val PALM_HOLD_OPEN_MS = 450L
-        const val PALM_CLOSE_GRACE_MS = 380L
-        const val THUMBS_UP_HOLD_MS = 550L
-        const val PINKY_UP_HOLD_MS = 550L
+        const val WRIST_HOLD_OPEN_MS = 300L
+        const val WRIST_FAST_CLOSE_GRACE_MS = 340L
+        const val WRIST_OCCLUSION_GRACE_MS = 1100L
+        const val WRIST_INTERACTION_KEEPALIVE_MS = 2400L
+        const val WRIST_OPEN_MAX_SPEED_MPS = 0.65f
+
+        const val THUMBS_UP_HOLD_MS = 400L
         const val ALARM_SILENCE_HOLD_MS = 420L
-        const val THUMBS_UP_MAX_SPEED_MPS = 0.35f
-        const val GESTURE_COOLDOWN_MS = 1350L
+        const val THUMBS_UP_MAX_SPEED_MPS = 0.50f
+        const val GESTURE_COOLDOWN_MS = 1300L
         const val ALARM_COOLDOWN_MS = 1200L
+
+        private val WORLD_UP = Vec3(0f, 1f, 0f)
     }
 
-    private var isPalmHudOpen = false
-    private var palmHoldStartMs: Long? = null
-    private var palmCloseStartMs: Long? = null
-    private var smoothedPalmHudPos: Vec3? = null
+    private var isWristHudOpen = false
+    private var activeWristIsLeft = true
+    private var wristHoldStartMs: Long? = null
+    private var wristHoldIsLeft: Boolean? = null
+    private var wristPrevTimestampMs: Long? = null
+    private var wristPrevPos: Vec3? = null
+    private var wristSmoothedSpeedMps = 0f
+    private var wristCloseStartMs: Long? = null
+    private var smoothedWristHudPos: Vec3? = null
+
+    @Volatile
+    private var wristInteractionKeepAliveUntilMs = 0L
 
     private var thumbsHoldStartMs: Long? = null
     private var thumbsHoldIsLeft: Boolean? = null
     private var thumbsPrevTimestampMs: Long? = null
     private var thumbsPrevPalmPos: Vec3? = null
-
-    private var pinkyHoldStartMs: Long? = null
-    private var pinkyHoldIsLeft: Boolean? = null
-    private var pinkyPrevTimestampMs: Long? = null
-    private var pinkyPrevPalmPos: Vec3? = null
+    private var thumbsSmoothedSpeedMps = 0f
 
     private var cooldownUntilMs = 0L
 
     fun reset() {
-        isPalmHudOpen = false
-        palmHoldStartMs = null
-        palmCloseStartMs = null
-        smoothedPalmHudPos = null
+        clearWristHudState()
+        wristInteractionKeepAliveUntilMs = 0L
         clearThumbsUp()
-        clearPinkyUp()
         cooldownUntilMs = 0L
+    }
+
+    /**
+     * Extends wrist-HUD keep-alive when the opposite hand taps buttons or slides adjustments on it,
+     * preventing accidental dismissal while the adjusting hand temporarily occludes the wrist skeleton.
+     */
+    fun notifyWristHudInteraction(timestampMs: Long) {
+        wristInteractionKeepAliveUntilMs = timestampMs + WRIST_INTERACTION_KEEPALIVE_MS
+        if (isWristHudOpen) {
+            wristCloseStartMs = null
+        }
     }
 
     fun update(
@@ -156,87 +176,57 @@ class KitchenHandGestureEngine {
         rightHand: HandSkeletonSnapshot?,
         ringingClocks: List<RingingClockTarget>,
     ): HandGestureFrameOutput {
-        val (palmHud, palmPriming) = updateLeftPalmHud(timestampMs, head, leftHand)
+        val (wristHud, wristPriming) = updateWristTimerHud(timestampMs, head, leftHand, rightHand)
 
         if (timestampMs < cooldownUntilMs) {
             clearThumbsUp()
-            clearPinkyUp()
             return HandGestureFrameOutput(
-                palmHud = palmHud,
-                priming = palmPriming,
+                palmHud = wristHud,
+                priming = wristPriming,
                 action = null,
             )
         }
 
         // Priority 1: Alarm silence when any kitchen timer is actively ringing (in-place steady Thumbs-Up)
         if (ringingClocks.isNotEmpty()) {
-            clearPinkyUp()
-            val (alarmAction, alarmPriming) = updateThumbsUpHold(
+            val (alarmAction, alarmPriming) = updateAlarmSilenceThumbsUp(
                 timestampMs = timestampMs,
                 head = head,
                 leftHand = leftHand,
                 rightHand = rightHand,
-                holdDurationMs = ALARM_SILENCE_HOLD_MS,
-                minForwardDot = 0.40f,
-                primingKind = GesturePrimingKind.THUMBS_UP_SILENCE_ALARM,
-                primingLabel = "竖大拇指 · 停止闹钟",
-                onHoldComplete = {
-                    HandGestureAction.SilenceAlarm(ringingClocks.first().timerId, "竖大拇指")
-                },
+                ringingTimerId = ringingClocks.first().timerId,
             )
             if (alarmAction != null) {
                 triggerCooldown(timestampMs, ALARM_COOLDOWN_MS)
                 return HandGestureFrameOutput(
-                    palmHud = palmHud,
+                    palmHud = wristHud,
                     priming = GesturePrimingState(),
                     action = alarmAction,
                 )
             }
-            val combined = if (alarmPriming.kind != GesturePrimingKind.NONE) alarmPriming else palmPriming
-            return HandGestureFrameOutput(palmHud = palmHud, priming = combined, action = null)
+            val combined = if (alarmPriming.kind != GesturePrimingKind.NONE) alarmPriming else wristPriming
+            return HandGestureFrameOutput(palmHud = wristHud, priming = combined, action = null)
         }
 
-        // Priority 2: Steady Thumbs-Up hold (550ms) -> Next Step
-        val (thumbsAction, thumbsPriming) = updateThumbsUpHold(
+        // Priority 2: Right Thumbs-Up -> Next Step; Left Thumbs-Up -> Previous Step
+        val (stepAction, stepPriming) = updateDirectionalThumbsUp(
             timestampMs = timestampMs,
             head = head,
             leftHand = leftHand,
             rightHand = rightHand,
-            holdDurationMs = THUMBS_UP_HOLD_MS,
-            minForwardDot = 0.45f,
-            primingKind = GesturePrimingKind.THUMBS_UP_NEXT,
-            primingLabel = "竖大拇指 · 保持下一步",
-            onHoldComplete = { HandGestureAction.NextStep("竖大拇指") },
         )
-        if (thumbsAction != null) {
-            clearPinkyUp()
+        if (stepAction != null) {
             triggerCooldown(timestampMs, GESTURE_COOLDOWN_MS)
             return HandGestureFrameOutput(
-                palmHud = palmHud,
+                palmHud = wristHud,
                 priming = GesturePrimingState(),
-                action = thumbsAction,
+                action = stepAction,
             )
         }
 
-        // Priority 3: Steady Pinky-Up hold (550ms) -> Previous Step
-        val (pinkyAction, pinkyPriming) = updatePinkyUpHold(timestampMs, head, leftHand, rightHand)
-        if (pinkyAction != null) {
-            clearThumbsUp()
-            triggerCooldown(timestampMs, GESTURE_COOLDOWN_MS)
-            return HandGestureFrameOutput(
-                palmHud = palmHud,
-                priming = GesturePrimingState(),
-                action = pinkyAction,
-            )
-        }
-
-        val combinedPriming = when {
-            thumbsPriming.kind != GesturePrimingKind.NONE -> thumbsPriming
-            pinkyPriming.kind != GesturePrimingKind.NONE -> pinkyPriming
-            else -> palmPriming
-        }
+        val combinedPriming = if (stepPriming.kind != GesturePrimingKind.NONE) stepPriming else wristPriming
         return HandGestureFrameOutput(
-            palmHud = palmHud,
+            palmHud = wristHud,
             priming = combinedPriming,
             action = null,
         )
@@ -245,7 +235,22 @@ class KitchenHandGestureEngine {
     private fun triggerCooldown(timestampMs: Long, durationMs: Long) {
         cooldownUntilMs = timestampMs + durationMs
         clearThumbsUp()
-        clearPinkyUp()
+    }
+
+    private fun clearWristHudState() {
+        isWristHudOpen = false
+        activeWristIsLeft = true
+        clearWristPriming()
+        wristCloseStartMs = null
+        smoothedWristHudPos = null
+    }
+
+    private fun clearWristPriming() {
+        wristHoldStartMs = null
+        wristHoldIsLeft = null
+        wristPrevTimestampMs = null
+        wristPrevPos = null
+        wristSmoothedSpeedMps = 0f
     }
 
     private fun clearThumbsUp() {
@@ -253,71 +258,134 @@ class KitchenHandGestureEngine {
         thumbsHoldIsLeft = null
         thumbsPrevTimestampMs = null
         thumbsPrevPalmPos = null
+        thumbsSmoothedSpeedMps = 0f
     }
 
-    private fun clearPinkyUp() {
-        pinkyHoldStartMs = null
-        pinkyHoldIsLeft = null
-        pinkyPrevTimestampMs = null
-        pinkyPrevPalmPos = null
+    private fun updateSmoothedSpeed(
+        prevSmoothed: Float,
+        deltaDistM: Float,
+        dtSec: Float,
+    ): Float {
+        // Ignore sub-8mm single-frame optical tracking jitter spikes
+        val rawSpeed = if (deltaDistM < 0.008f) 0f else deltaDistM / dtSec
+        return prevSmoothed * 0.62f + rawSpeed * 0.38f
     }
 
-    private fun updateLeftPalmHud(
+    private fun isHandInThumbsUp(head: HeadPoseSnapshot, hand: HandSkeletonSnapshot?): Boolean =
+        hand != null && isValidHand(hand) && isThumbsUpPose(hand, head.up)
+
+    private fun updateWristTimerHud(
         timestampMs: Long,
         head: HeadPoseSnapshot,
         leftHand: HandSkeletonSnapshot?,
+        rightHand: HandSkeletonSnapshot?,
     ): Pair<PalmHudTransform, GesturePrimingState> {
-        val candidateValid = leftHand != null && isLeftPalmFacingHead(head, leftHand, isPalmHudOpen)
         var priming = GesturePrimingState()
 
-        if (!isPalmHudOpen) {
-            if (candidateValid) {
-                val start = palmHoldStartMs ?: timestampMs.also { palmHoldStartMs = it }
-                val elapsed = (timestampMs - start).coerceAtLeast(0L)
-                if (elapsed >= PALM_HOLD_OPEN_MS) {
-                    isPalmHudOpen = true
-                    palmHoldStartMs = null
-                    palmCloseStartMs = null
-                    smoothedPalmHudPos = computeRawPalmHudPos(head, leftHand!!)
-                } else if (elapsed > 80L) {
-                    val progress = (elapsed.toFloat() / PALM_HOLD_OPEN_MS.toFloat()).coerceIn(0f, 1f)
+        if (!isWristHudOpen) {
+            val leftCandidate = leftHand?.takeIf { isLookingAtWrist(head, it, currentlyOpen = false) }
+            val rightCandidate = rightHand?.takeIf { isLookingAtWrist(head, it, currentlyOpen = false) }
+            val candidate = when {
+                leftCandidate != null && rightCandidate != null -> {
+                    val headFwd = head.forward.normalized()
+                    val leftGaze = (leftCandidate.wrist - head.position).normalized().dot(headFwd)
+                    val rightGaze = (rightCandidate.wrist - head.position).normalized().dot(headFwd)
+                    if (leftGaze >= rightGaze) leftCandidate else rightCandidate
+                }
+                leftCandidate != null -> leftCandidate
+                rightCandidate != null -> rightCandidate
+                else -> null
+            }
+
+            if (candidate == null) {
+                clearWristPriming()
+                return PalmHudTransform(visible = false) to GesturePrimingState()
+            }
+
+            val prevTime = wristPrevTimestampMs
+            val prevPos = wristPrevPos
+            if (wristHoldIsLeft != candidate.isLeft || prevTime == null || prevPos == null) {
+                wristHoldStartMs = timestampMs
+                wristHoldIsLeft = candidate.isLeft
+                wristPrevTimestampMs = timestampMs
+                wristPrevPos = candidate.wrist
+                wristSmoothedSpeedMps = 0f
+                return PalmHudTransform(visible = false) to GesturePrimingState()
+            }
+
+            val dtSec = ((timestampMs - prevTime).coerceAtLeast(1L)) / 1000f
+            val deltaDist = candidate.wrist.distanceTo(prevPos)
+            val smoothed = updateSmoothedSpeed(wristSmoothedSpeedMps, deltaDist, dtSec)
+            wristSmoothedSpeedMps = smoothed
+            wristPrevTimestampMs = timestampMs
+            wristPrevPos = candidate.wrist
+
+            if (smoothed >= WRIST_OPEN_MAX_SPEED_MPS) {
+                wristHoldStartMs = timestampMs
+                return PalmHudTransform(visible = false) to GesturePrimingState()
+            }
+
+            val start = wristHoldStartMs ?: timestampMs.also { wristHoldStartMs = it }
+            val elapsed = (timestampMs - start).coerceAtLeast(0L)
+            if (elapsed >= WRIST_HOLD_OPEN_MS) {
+                isWristHudOpen = true
+                activeWristIsLeft = candidate.isLeft
+                clearWristPriming()
+                wristCloseStartMs = null
+                smoothedWristHudPos = computeRawWristHudPos(head, candidate)
+            } else {
+                if (elapsed >= 60L) {
+                    val progress = (elapsed.toFloat() / WRIST_HOLD_OPEN_MS.toFloat()).coerceIn(0f, 1f)
                     priming = GesturePrimingState(
-                        kind = GesturePrimingKind.PALM_HUD,
-                        label = "翻掌展开随身表盘",
+                        kind = GesturePrimingKind.WRIST_TIMER_HUD,
+                        label = "抬腕看表 · 展开计时器",
                         progress = progress,
                     )
                 }
-            } else {
-                palmHoldStartMs = null
+                return PalmHudTransform(visible = false) to priming
             }
         } else {
+            val trackedHand = if (activeWristIsLeft) leftHand else rightHand
+            if (timestampMs >= wristInteractionKeepAliveUntilMs && isHandInThumbsUp(head, trackedHand)) {
+                clearWristHudState()
+                return PalmHudTransform(visible = false) to GesturePrimingState()
+            }
+            val candidateValid = trackedHand != null && isLookingAtWrist(head, trackedHand, currentlyOpen = true)
             if (candidateValid) {
-                palmCloseStartMs = null
+                wristCloseStartMs = null
+                val target = computeRawWristHudPos(head, trackedHand!!)
+                val prev = smoothedWristHudPos
+                smoothedWristHudPos = when {
+                    prev == null -> target
+                    prev.distanceTo(target) < 0.0025f -> prev
+                    else -> prev * 0.76f + target * 0.24f
+                }
             } else {
-                val closeStart = palmCloseStartMs ?: timestampMs.also { palmCloseStartMs = it }
-                if (timestampMs - closeStart >= PALM_CLOSE_GRACE_MS) {
-                    isPalmHudOpen = false
-                    palmCloseStartMs = null
-                    palmHoldStartMs = null
-                    smoothedPalmHudPos = null
+                val hudPos = smoothedWristHudPos
+                val headFwd = head.forward.normalized()
+                val lookingAtHud = hudPos != null && ((hudPos - head.position).normalized()).dot(headFwd) > 0.20f
+                val armDropped = trackedHand != null &&
+                    isValidHand(trackedHand) &&
+                    trackedHand.wrist.y < head.position.y - 0.56f
+
+                if (!armDropped && lookingAtHud && timestampMs < wristInteractionKeepAliveUntilMs) {
+                    wristCloseStartMs = null
+                } else {
+                    val graceMs = if (!armDropped && lookingAtHud) {
+                        WRIST_OCCLUSION_GRACE_MS
+                    } else {
+                        WRIST_FAST_CLOSE_GRACE_MS
+                    }
+                    val closeStart = wristCloseStartMs ?: timestampMs.also { wristCloseStartMs = it }
+                    if (timestampMs - closeStart >= graceMs) {
+                        clearWristHudState()
+                        return PalmHudTransform(visible = false) to GesturePrimingState()
+                    }
                 }
             }
         }
 
-        if (!isPalmHudOpen) {
-            return PalmHudTransform(visible = false) to priming
-        }
-
-        val currentPos = if (leftHand != null && isValidHand(leftHand)) {
-            val target = computeRawPalmHudPos(head, leftHand)
-            val prev = smoothedPalmHudPos
-            val next = if (prev == null) target else prev * 0.72f + target * 0.28f
-            smoothedPalmHudPos = next
-            next
-        } else {
-            smoothedPalmHudPos ?: return PalmHudTransform(visible = false) to priming
-        }
-
+        val currentPos = smoothedWristHudPos ?: return PalmHudTransform(visible = false) to priming
         val toHead = head.position - currentPos
         val yawDeg = Math.toDegrees(atan2(toHead.x.toDouble(), toHead.z.toDouble())).toFloat()
         val horiz = hypot(toHead.x.toDouble(), toHead.z.toDouble()).coerceAtLeast(1e-4)
@@ -330,63 +398,164 @@ class KitchenHandGestureEngine {
             position = currentPos,
             yawDeg = yawDeg,
             pitchDeg = pitchDeg,
+            isLeftWrist = activeWristIsLeft,
         ) to GesturePrimingState()
     }
 
-    private fun computeRawPalmHudPos(head: HeadPoseSnapshot, leftHand: HandSkeletonSnapshot): Vec3 {
-        val toHeadDir = (head.position - leftHand.palm).normalized()
-        val upNorm = head.up.normalized()
-        return leftHand.palm + upNorm * 0.095f + toHeadDir * 0.035f
+    private fun computeRawWristHudPos(head: HeadPoseSnapshot, hand: HandSkeletonSnapshot): Vec3 {
+        val anchor = hand.wrist * 0.60f + hand.palm * 0.40f
+        var rawPos = anchor + WORLD_UP * 0.095f
+        val fromHead = rawPos - head.position
+        val dist = fromHead.length()
+        if (dist in 1e-4f..0.35f) {
+            rawPos = head.position + fromHead.normalized() * 0.35f
+        } else if (dist <= 1e-4f) {
+            rawPos = head.position + head.forward.normalized() * 0.35f
+        }
+        return rawPos
     }
 
-    private fun isLeftPalmFacingHead(
+    fun isLookingAtWrist(
         head: HeadPoseSnapshot,
-        leftHand: HandSkeletonSnapshot,
+        hand: HandSkeletonSnapshot,
         currentlyOpen: Boolean,
     ): Boolean {
-        if (!isValidHand(leftHand)) return false
-        val dist = head.position.distanceTo(leftHand.palm)
-        if (dist !in 0.18f..0.72f) return false
-        val fromHeadDir = (leftHand.palm - head.position).normalized()
-        if (fromHeadDir.dot(head.forward.normalized()) <= 0.42f) return false
-        if (!isOpenPalm(leftHand)) return false
+        if (!isValidHand(hand)) return false
+        if (isThumbsUpPose(hand, head.up)) return false
+        if (!currentlyOpen && (hand.thumbTip.distanceTo(hand.indexTip) < 0.030f || hand.pinchValue >= 0.55f)) {
+            return false
+        }
 
-        val toHeadDir = (head.position - leftHand.palm).normalized()
-        val palmNormal = computePalmNormal(leftHand)
-        val minNormalDot = if (currentlyOpen) 0.32f else 0.58f
-        return palmNormal.dot(toHeadDir) > minNormalDot
+        val dist = head.position.distanceTo(hand.wrist)
+        val distRange = if (currentlyOpen) 0.13f..0.60f else 0.15f..0.52f
+        if (dist !in distRange) return false
+
+        val minHeightOffset = if (currentlyOpen) -0.46f else -0.38f
+        if (hand.wrist.y < head.position.y + minHeightOffset) return false
+
+        val fromHeadDir = (hand.wrist - head.position).normalized()
+        val minGazeDot = if (currentlyOpen) 0.28f else 0.50f
+        if (fromHeadDir.dot(head.forward.normalized()) <= minGazeDot) return false
+
+        val wristToHeadDir = (head.position - hand.wrist).normalized()
+        val headRight = head.right.normalized()
+        val fingerAxis = (hand.middleProximal - hand.wrist).normalized()
+        val palmNormal = computePalmNormal(hand)
+
+        // Case A: Transverse Watch-Check Forearm (dorsal OR inner wrist facing eyes)
+        val inwardLateral = if (hand.isLeft) fingerAxis.dot(headRight) else -fingerAxis.dot(headRight)
+        val minInward = if (currentlyOpen) 0.12f else 0.26f
+        val maxFingerToHeadDot = if (currentlyOpen) 0.80f else 0.68f
+        val minSurfaceDot = if (currentlyOpen) 0.16f else 0.26f
+        val isTransverseWatchGlance =
+            inwardLateral >= minInward &&
+                abs(fingerAxis.dot(wristToHeadDir)) < maxFingerToHeadDot &&
+                abs(palmNormal.dot(wristToHeadDir)) > minSurfaceDot
+
+        // Case B: Raised Open-Palm / Inner-Wrist Glance facing viewer
+        val minOpenPalmHeight = if (currentlyOpen) -0.42f else -0.34f
+        val minPalmDot = if (currentlyOpen) 0.25f else 0.48f
+        val isOpenPalmWristGlance =
+            hand.wrist.y >= head.position.y + minOpenPalmHeight &&
+                isOpenPalm(hand) &&
+                palmNormal.dot(wristToHeadDir) > minPalmDot
+
+        return isTransverseWatchGlance || isOpenPalmWristGlance
     }
 
-    private fun <T : HandGestureAction> updateThumbsUpHold(
+    private fun updateAlarmSilenceThumbsUp(
         timestampMs: Long,
         head: HeadPoseSnapshot,
         leftHand: HandSkeletonSnapshot?,
         rightHand: HandSkeletonSnapshot?,
-        holdDurationMs: Long,
-        minForwardDot: Float,
-        primingKind: GesturePrimingKind,
-        primingLabel: String,
-        onHoldComplete: () -> T,
-    ): Pair<T?, GesturePrimingState> {
+        ringingTimerId: String,
+    ): Pair<HandGestureAction.SilenceAlarm?, GesturePrimingState> {
         val headUp = head.up.normalized()
-        val chosenHand = when {
-            rightHand != null &&
-                isValidHand(rightHand) &&
-                isInForwardFov(head, rightHand, minForwardDot) &&
-                isThumbsUpPose(rightHand, headUp) -> rightHand
-            !isPalmHudOpen &&
-                leftHand != null &&
-                isValidHand(leftHand) &&
-                isInForwardFov(head, leftHand, minForwardDot) &&
-                isThumbsUpPose(leftHand, headUp) -> leftHand
-            else -> null
-        }
+        val rightValid = rightHand != null &&
+            isValidHand(rightHand) &&
+            isInForwardFov(head, rightHand, 0.18f) &&
+            isThumbsUpPose(rightHand, headUp)
+        val leftValid = leftHand != null &&
+            isValidHand(leftHand) &&
+            isInForwardFov(head, leftHand, 0.18f) &&
+            isThumbsUpPose(leftHand, headUp)
 
-        if (chosenHand == null) {
+        val chosenHand = when {
+            rightValid -> rightHand
+            leftValid -> leftHand
+            else -> null
+        } ?: run {
             clearThumbsUp()
             return null to GesturePrimingState()
         }
 
+        val handLabel = if (chosenHand.isLeft) "左手大拇指" else "右手大拇指"
+        return evaluateSteadyThumbsHold(
+            timestampMs = timestampMs,
+            chosenHand = chosenHand,
+            holdDurationMs = ALARM_SILENCE_HOLD_MS,
+            primingKind = GesturePrimingKind.THUMBS_UP_SILENCE_ALARM,
+            primingLabel = "竖大拇指 · 停止闹钟",
+        ) {
+            HandGestureAction.SilenceAlarm(ringingTimerId, handLabel)
+        }
+    }
+
+    private fun updateDirectionalThumbsUp(
+        timestampMs: Long,
+        head: HeadPoseSnapshot,
+        leftHand: HandSkeletonSnapshot?,
+        rightHand: HandSkeletonSnapshot?,
+    ): Pair<HandGestureAction?, GesturePrimingState> {
+        val headUp = head.up.normalized()
+        val rightValid = rightHand != null &&
+            isValidHand(rightHand) &&
+            isInForwardFov(head, rightHand, 0.18f) &&
+            isThumbsUpPose(rightHand, headUp)
+        val leftValid = leftHand != null &&
+            isValidHand(leftHand) &&
+            isInForwardFov(head, leftHand, 0.18f) &&
+            isThumbsUpPose(leftHand, headUp)
+
+        if (rightValid && leftValid) {
+            clearThumbsUp()
+            return null to GesturePrimingState()
+        }
+
+        return when {
+            rightValid -> evaluateSteadyThumbsHold(
+                timestampMs = timestampMs,
+                chosenHand = rightHand!!,
+                holdDurationMs = THUMBS_UP_HOLD_MS,
+                primingKind = GesturePrimingKind.RIGHT_THUMBS_UP_NEXT,
+                primingLabel = "右手大拇指 · 下一步",
+            ) {
+                HandGestureAction.NextStep("右手大拇指")
+            }
+            leftValid -> evaluateSteadyThumbsHold(
+                timestampMs = timestampMs,
+                chosenHand = leftHand!!,
+                holdDurationMs = THUMBS_UP_HOLD_MS,
+                primingKind = GesturePrimingKind.LEFT_THUMBS_UP_PREV,
+                primingLabel = "左手大拇指 · 上一步",
+            ) {
+                HandGestureAction.PrevStep("左手大拇指")
+            }
+            else -> {
+                clearThumbsUp()
+                null to GesturePrimingState()
+            }
+        }
+    }
+
+    private fun <T : HandGestureAction> evaluateSteadyThumbsHold(
+        timestampMs: Long,
+        chosenHand: HandSkeletonSnapshot,
+        holdDurationMs: Long,
+        primingKind: GesturePrimingKind,
+        primingLabel: String,
+        onHoldComplete: () -> T,
+    ): Pair<T?, GesturePrimingState> {
         val prevTime = thumbsPrevTimestampMs
         val prevPos = thumbsPrevPalmPos
         val sameHand = thumbsHoldIsLeft == chosenHand.isLeft
@@ -395,15 +564,18 @@ class KitchenHandGestureEngine {
             thumbsHoldIsLeft = chosenHand.isLeft
             thumbsPrevTimestampMs = timestampMs
             thumbsPrevPalmPos = chosenHand.palm
+            thumbsSmoothedSpeedMps = 0f
             return null to GesturePrimingState()
         }
 
         val dtSec = ((timestampMs - prevTime).coerceAtLeast(1L)) / 1000f
-        val speed = chosenHand.palm.distanceTo(prevPos) / dtSec
+        val deltaDist = chosenHand.palm.distanceTo(prevPos)
+        val smoothed = updateSmoothedSpeed(thumbsSmoothedSpeedMps, deltaDist, dtSec)
+        thumbsSmoothedSpeedMps = smoothed
         thumbsPrevTimestampMs = timestampMs
         thumbsPrevPalmPos = chosenHand.palm
 
-        if (speed >= THUMBS_UP_MAX_SPEED_MPS) {
+        if (smoothed >= THUMBS_UP_MAX_SPEED_MPS) {
             thumbsHoldStartMs = timestampMs
             return null to GesturePrimingState()
         }
@@ -415,77 +587,11 @@ class KitchenHandGestureEngine {
             return onHoldComplete() to GesturePrimingState()
         }
 
-        val priming = if (elapsed >= 80L) {
+        val priming = if (elapsed >= 60L) {
             val progress = (elapsed.toFloat() / holdDurationMs.toFloat()).coerceIn(0f, 1f)
             GesturePrimingState(
                 kind = primingKind,
                 label = primingLabel,
-                progress = progress,
-            )
-        } else {
-            GesturePrimingState()
-        }
-        return null to priming
-    }
-
-    private fun updatePinkyUpHold(
-        timestampMs: Long,
-        head: HeadPoseSnapshot,
-        leftHand: HandSkeletonSnapshot?,
-        rightHand: HandSkeletonSnapshot?,
-    ): Pair<HandGestureAction.PrevStep?, GesturePrimingState> {
-        val headUp = head.up.normalized()
-        val chosenHand = when {
-            rightHand != null &&
-                isValidHand(rightHand) &&
-                isInForwardFov(head, rightHand, 0.45f) &&
-                isPinkyUpPose(rightHand, headUp) -> rightHand
-            !isPalmHudOpen &&
-                leftHand != null &&
-                isValidHand(leftHand) &&
-                isInForwardFov(head, leftHand, 0.45f) &&
-                isPinkyUpPose(leftHand, headUp) -> leftHand
-            else -> null
-        }
-
-        if (chosenHand == null) {
-            clearPinkyUp()
-            return null to GesturePrimingState()
-        }
-
-        val prevTime = pinkyPrevTimestampMs
-        val prevPos = pinkyPrevPalmPos
-        val sameHand = pinkyHoldIsLeft == chosenHand.isLeft
-        if (!sameHand || prevTime == null || prevPos == null) {
-            pinkyHoldStartMs = timestampMs
-            pinkyHoldIsLeft = chosenHand.isLeft
-            pinkyPrevTimestampMs = timestampMs
-            pinkyPrevPalmPos = chosenHand.palm
-            return null to GesturePrimingState()
-        }
-
-        val dtSec = ((timestampMs - prevTime).coerceAtLeast(1L)) / 1000f
-        val speed = chosenHand.palm.distanceTo(prevPos) / dtSec
-        pinkyPrevTimestampMs = timestampMs
-        pinkyPrevPalmPos = chosenHand.palm
-
-        if (speed >= THUMBS_UP_MAX_SPEED_MPS) {
-            pinkyHoldStartMs = timestampMs
-            return null to GesturePrimingState()
-        }
-
-        val start = pinkyHoldStartMs ?: timestampMs.also { pinkyHoldStartMs = it }
-        val elapsed = (timestampMs - start).coerceAtLeast(0L)
-        if (elapsed >= PINKY_UP_HOLD_MS) {
-            clearPinkyUp()
-            return HandGestureAction.PrevStep("竖小拇指") to GesturePrimingState()
-        }
-
-        val priming = if (elapsed >= 90L) {
-            val progress = (elapsed.toFloat() / PINKY_UP_HOLD_MS.toFloat()).coerceIn(0f, 1f)
-            GesturePrimingState(
-                kind = GesturePrimingKind.PINKY_UP_PREV,
-                label = "竖小拇指 · 保持上一步",
                 progress = progress,
             )
         } else {
@@ -500,7 +606,7 @@ class KitchenHandGestureEngine {
         minForwardDot: Float,
     ): Boolean {
         val dist = head.position.distanceTo(hand.palm)
-        if (dist !in 0.20f..0.75f) return false
+        if (dist !in 0.15f..0.85f) return false
         val dir = (hand.palm - head.position).normalized()
         return dir.dot(head.forward.normalized()) > minForwardDot
     }
@@ -526,7 +632,7 @@ class KitchenHandGestureEngine {
         tip.distanceTo(wrist) > proximal.distanceTo(wrist) * 1.24f && tip.distanceTo(palm) > 0.060f
 
     private fun isFingerCurled(wrist: Vec3, palm: Vec3, proximal: Vec3, tip: Vec3): Boolean =
-        tip.distanceTo(wrist) < proximal.distanceTo(wrist) * 1.18f || tip.distanceTo(palm) < 0.062f
+        tip.distanceTo(wrist) < proximal.distanceTo(wrist) * 1.34f || tip.distanceTo(palm) < 0.076f
 
     fun isOpenPalm(hand: HandSkeletonSnapshot): Boolean {
         if (hand.pinchValue >= 0.45f) return false
@@ -539,15 +645,25 @@ class KitchenHandGestureEngine {
     }
 
     fun isThumbsUpPose(hand: HandSkeletonSnapshot, headUp: Vec3): Boolean {
-        if (hand.pinchValue >= 0.45f) return false
-        val thumbExtended = hand.thumbTip.distanceTo(hand.wrist) > hand.thumbProximal.distanceTo(hand.wrist) * 1.16f
+        val thumbIndexDist = hand.thumbTip.distanceTo(hand.indexTip)
+        if (thumbIndexDist < 0.032f || (hand.pinchValue >= 0.72f && thumbIndexDist < 0.044f)) return false
+        if (isOpenPalm(hand)) return false
+
+        val thumbExtended =
+            hand.thumbTip.distanceTo(hand.wrist) > hand.thumbProximal.distanceTo(hand.wrist) * 1.08f
         if (!thumbExtended) return false
 
+        val headUpNorm = headUp.normalized()
         val thumbDir = (hand.thumbTip - hand.thumbProximal).normalized()
-        if (thumbDir.dot(headUp.normalized()) <= 0.55f) return false
-        if (hand.thumbTip.y <= hand.indexProximal.y + 0.024f) return false
-        if (hand.thumbTip.y <= hand.littleTip.y + 0.012f) return false
-        if (isFingerExtended(hand.wrist, hand.palm, hand.littleProximal, hand.littleTip)) return false
+        val thumbTipDir = (hand.thumbTip - hand.thumbDistal).normalized()
+        val worldBest = maxOf(thumbDir.dot(WORLD_UP), thumbTipDir.dot(WORLD_UP))
+        val headBest = maxOf(thumbDir.dot(headUpNorm), thumbTipDir.dot(headUpNorm))
+        if (maxOf(worldBest, headBest) <= 0.36f) return false
+
+        val refUp = if (worldBest >= headBest) WORLD_UP else headUpNorm
+        if ((hand.thumbTip - hand.indexProximal).dot(refUp) <= 0.012f) return false
+        if ((hand.thumbTip - hand.indexTip).dot(refUp) <= 0.008f) return false
+        if ((hand.thumbTip - hand.middleTip).dot(refUp) <= 0.008f) return false
 
         var curledCount = 0
         if (isFingerCurled(hand.wrist, hand.palm, hand.indexProximal, hand.indexTip)) curledCount++
@@ -555,33 +671,5 @@ class KitchenHandGestureEngine {
         if (isFingerCurled(hand.wrist, hand.palm, hand.ringProximal, hand.ringTip)) curledCount++
         if (isFingerCurled(hand.wrist, hand.palm, hand.littleProximal, hand.littleTip)) curledCount++
         return curledCount >= 3
-    }
-
-    fun isPinkyUpPose(hand: HandSkeletonSnapshot, headUp: Vec3): Boolean {
-        if (hand.pinchValue >= 0.45f) return false
-        val pinkyExtended = hand.littleTip.distanceTo(hand.wrist) > hand.littleProximal.distanceTo(hand.wrist) * 1.16f &&
-            hand.littleTip.distanceTo(hand.littleProximal) >= 0.030f
-        if (!pinkyExtended) return false
-
-        val pinkyDir = (hand.littleTip - hand.littleProximal).normalized()
-        if (pinkyDir.dot(headUp.normalized()) <= 0.50f) return false
-        if (hand.littleTip.y <= hand.ringProximal.y + 0.018f) return false
-
-        if (!isFingerCurled(hand.wrist, hand.palm, hand.indexProximal, hand.indexTip)) return false
-        if (!isFingerCurled(hand.wrist, hand.palm, hand.middleProximal, hand.middleTip)) return false
-
-        val ringAccepted = isFingerCurled(hand.wrist, hand.palm, hand.ringProximal, hand.ringTip) ||
-            (
-                !isFingerExtended(hand.wrist, hand.palm, hand.ringProximal, hand.ringTip) &&
-                    hand.littleTip.y > hand.ringTip.y + 0.016f
-                )
-        if (!ringAccepted) return false
-
-        // Exclude raised thumb / "shaka" so Thumbs-Up and Pinky-Up stay unambiguous
-        val thumbDir = (hand.thumbTip - hand.thumbProximal).normalized()
-        if (thumbDir.dot(headUp.normalized()) > 0.52f && hand.thumbTip.y >= hand.littleTip.y - 0.010f) {
-            return false
-        }
-        return true
     }
 }
