@@ -16,6 +16,7 @@
 </p>
 
 <p>
+  <a href="https://hanxiaoyu-cmd.github.io/Cookspace/"><strong>🌐 在线交互预览</strong></a> •
   <a href="#-实机画面与空间交互展示">实机与空间交互</a> •
   <a href="#-核心能力矩阵">核心亮点</a> •
   <a href="#-实战使用示例">实战示例</a> •

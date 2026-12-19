@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cookspace · PICO MR 实景厨房空间烹饪助手</title>
+  <meta name="description" content="Cookspace — PICO Space Program submission. Mixed Reality hands-free cooking assistant built with PICO Spatial SDK 6.3.4, featuring 14° bilateral wings, wrist-glance timer HUD, and thumbs-up gesture navigation." />
+  <link rel="icon" type="image/jpeg" href="./assets/previews/icon.jpg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Live Interactive Warm Culinary Ambient Canvas -->
+  <canvas id="kitchen-canvas" aria-hidden="true"></canvas>
+  <div class="ambient-scrim" aria-hidden="true"></div>
+
+  <!-- Floating Frosted-Glass Navigation -->
+  <header class="top-nav">
+    <a href="#top" class="brand-mark">
+      <img src="./assets/previews/icon.jpg" alt="Cookspace Icon" class="brand-icon" />
+      <span>Cookspace</span>
+    </a>
+
+    <nav class="nav-links" aria-label="Primary Navigation">
+      <a href="#simulator" data-i18n="navSim">空间模拟器</a>
+      <a href="#gallery" data-i18n="navGallery">实机画廊</a>
+      <a href="#gestures" data-i18n="navGestures">裸手交互</a>
+      <a href="#audio" data-i18n="navAudio">声效与火候</a>
+      <a href="#tech" data-i18n="navTech">技术架构</a>
+    </nav>
+
+    <div class="nav-actions">
+      <button id="audio-toggle" class="pill-btn" type="button" data-i18n="audioOff">厨房音效 · 静音</button>
+      <button id="lang-toggle" class="pill-btn" type="button">EN / 中</button>
+      <a class="pill-btn" href="https://github.com/hanxiaoyu-cmd/Cookspace" target="_blank" rel="noopener noreferrer">GitHub</a>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero Section -->
+    <section class="hero container">
+      <div class="hero-grid">
+        <div class="hero-copy">
+          <div class="hero-badge">
+            <span class="pulse-dot"></span>
+            <span data-i18n="heroBadge">PICO SPACE PROGRAM · ANDROID SPATIAL SDK 6.3.4 · v1.0</span>
+          </div>
+
+          <h1 class="hero-title">Cookspace</h1>
+          <p class="hero-subtitle" data-i18n="heroSubtitle">MR 实景厨房空间烹饪助手</p>
+          <p class="hero-desc" data-i18n="heroDesc">
+            专为 PICO OS 6 打造的混合现实与纯裸手交互厨房助手。解决下厨双手沾水沾油、频繁低头看手机与多步骤计时易忘的痛点：14° 双侧备料计时翼、全空间 VST 灶台悬窗、左右拇指切步与抬腕看表计时。
+          </p>
+
+          <div class="hero-cta-group">
+            <a href="#simulator" class="btn-primary" data-i18n="heroCtaSim">体验空间模拟器</a>
+            <button id="hero-mr-btn" class="btn-ghost" type="button" data-i18n="heroCtaMr">切换 MR 实景舞台</button>
+          </div>
+
+          <div class="hero-hint" data-i18n="heroHint">
+            移动光标可扰动温暖灶台光晕与水雾粒子 · 点击右侧海报可全屏预览
+          </div>
+        </div>
+
+        <button class="hero-poster-card glass-panel" type="button"
+          data-lightbox-src="./assets/previews/poster.jpg"
+          data-lightbox-caption="Cookspace v1.0 横版宣传海报 — 手绘暖调厨房主视觉与实机空间玻璃界面">
+          <img src="./assets/previews/poster.jpg" alt="Cookspace Poster" />
+          <span class="poster-zoom-badge" data-i18n="zoomHint">点击放大海报</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Interactive Spatial MR Simulator -->
+    <section id="simulator" class="section container">
+      <div class="section-header reveal">
+        <span class="section-kicker" data-i18n="simKicker">INTERACTIVE SPATIAL SIMULATOR</span>
+        <h2 class="section-title" data-i18n="simTitle">交互式 MR 厨房空间模拟器</h2>
+        <p class="section-lead" data-i18n="simLead">选择任意家常菜切换空间主色调，在线体验 14° 双侧翼、备料勾选、实时倒计时、抬腕 HUD 与全空间 VST MR 实景舞台。</p>
+      </div>
+
+      <!-- 4 Dish Preset Cards -->
+      <div id="dish-grid" class="dish-grid reveal"></div>
+
+      <!-- Spatial Stage Viewport -->
+      <div id="mr-stage-shell" class="stage-shell glass-panel reveal">
+        <!-- Gesture Toast -->
+        <div id="gesture-toast" class="gesture-toast" aria-live="polite"></div>
+
+        <!-- Stage Top Mode Bar -->
+        <div class="stage-topbar">
+          <div class="stage-mode-pills">
+            <button id="mode-shared-btn" class="mode-pill active" type="button" data-i18n="modeShared">Shared Space · 双侧翼</button>
+            <button id="mode-mr-btn" class="mode-pill" type="button" data-i18n="modeMr">Full-Space · MR 实景</button>
+          </div>
+          <div class="stage-status-chip">
+            <span class="status-dot"></span>
+            <span id="stage-status-text">番茄炒蛋 · 燃气明火 · 熟铁炒锅</span>
+          </div>
+        </div>
+
+        <!-- Shared Space 3-Wing View -->
+        <div id="shared-wings-view" class="wings-stage">
+          <!-- Left 14° Prep Wing -->
+          <aside class="wing-panel wing-left" aria-label="Prep Checklist Wing">
+            <div class="wing-header">
+              <span data-i18n="wingPrepTitle">备料清单</span>
+              <span id="prep-count" class="wing-badge">0/6</span>
+            </div>
+            <div class="progress-track">
+              <div id="prep-progress-bar" class="progress-fill"></div>
+            </div>
+            <ul id="prep-list" class="prep-list"></ul>
+          </aside>
+
+          <!-- Center Main Spatial Glass Window -->
+          <div class="center-window">
+            <div class="center-window-bar">
+              <div>
+                <div class="dish-heading-row">
+                  <strong id="sim-dish-title">番茄炒蛋</strong>
+                  <span id="sim-dish-meta" class="meta-chip">6 分钟 · 2 人份</span>
+                </div>
+                <div id="sim-dish-summary" class="dish-sub">B站 237万播 · Fish吃了没</div>
+              </div>
+              <button id="sim-enter-mr-inline" class="inline-action-btn" type="button" data-i18n="enterMrBtn">进入 MR 实景</button>
+            </div>
+
+            <div class="center-guide-body">
+              <div class="guide-media-col">
+                <img id="sim-dish-cover" src="./assets/previews/dish_tomato.jpg" alt="Dish Preview" class="guide-dish-img" />
+                <div class="guide-video-caption">
+                  <span id="sim-video-timestamp">视频片段 00:00 – 01:25</span>
+                  <span id="sim-heat-badge" class="heat-badge">无火备菜</span>
+                </div>
+              </div>
+
+              <div class="guide-step-col">
+                <div class="step-index-row">
+                  <span id="sim-step-counter" class="step-counter">第 1 / 4 步</span>
+                  <span id="sim-step-est" class="step-est">参考 02:00</span>
+                </div>
+                <h3 id="sim-step-title" class="step-title">番茄切块与打蛋</h3>
+                <p id="sim-step-desc" class="step-desc"></p>
+                <div id="sim-step-tip" class="safety-tip"></div>
+
+                <div class="step-actions-row">
+                  <button id="sim-prev-btn" class="stage-btn" type="button" data-i18n="btnPrev">← 上一步</button>
+                  <button id="sim-use-timer-btn" class="stage-btn accent" type="button" data-i18n="btnLoadTimer">载入本步定时</button>
+                  <button id="sim-next-btn" class="stage-btn primary" type="button" data-i18n="btnNext">下一步 →</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right 14° Timer Wing -->
+          <aside class="wing-panel wing-right" aria-label="Multi-Timer Wing">
+            <div class="wing-header">
+              <span data-i18n="wingTimerTitle">空间计时器</span>
+              <span id="timer-state-badge" class="wing-badge">待机</span>
+            </div>
+            <div class="timer-display-box">
+              <div id="timer-readout" class="timer-readout">02:00</div>
+              <div id="timer-label" class="timer-sublabel">番茄切块与打蛋</div>
+            </div>
+            <div class="timer-adjust-grid">
+              <button class="adj-btn" type="button" data-adjust="-30">-30s</button>
+              <button class="adj-btn" type="button" data-adjust="30">+30s</button>
+              <button class="adj-btn" type="button" data-adjust="60">+1m</button>
+            </div>
+            <div class="timer-ctrl-row">
+              <button id="timer-start-btn" class="stage-btn primary full" type="button" data-i18n="timerStart">开始计时</button>
+              <button id="timer-reset-btn" class="stage-btn" type="button" data-i18n="timerReset">重置</button>
+            </div>
+          </aside>
+        </div>
+
+        <!-- Full-Space VST MR Kitchen Stage View -->
+        <div id="mr-fullspace-view" class="mr-fullspace-view hidden">
+          <div class="mr-holo-card left">
+            <div class="mr-card-kicker">
+              <span id="mr-step-chip">番茄炒蛋 · 1/4</span>
+              <span id="mr-heat-chip" class="heat-badge">无火备菜</span>
+            </div>
+            <h3 id="mr-step-title">番茄切块与打蛋</h3>
+            <p id="mr-step-desc"></p>
+            <div id="mr-step-tip" class="safety-tip compact"></div>
+            <div class="mr-card-controls">
+              <button id="mr-prev-btn" class="stage-btn" type="button">👍 左上步</button>
+              <button id="mr-timer-btn" class="stage-btn accent" type="button">⏱ <span id="mr-timer-inline">02:00</span></button>
+              <button id="mr-next-btn" class="stage-btn primary" type="button">👍 右下步</button>
+            </div>
+          </div>
+
+          <div class="mr-holo-card right">
+            <div class="mr-card-kicker">
+              <span data-i18n="mrVideoTitle">实操画面 · 挂墙锚定</span>
+              <span class="pin-badge" data-i18n="mrWallPinned">📌 墙面已吸附</span>
+            </div>
+            <img id="mr-video-thumb" src="./assets/previews/dish_tomato.jpg" alt="MR Reference" class="mr-video-thumb" />
+            <div class="mr-video-meta">
+              <span id="mr-video-range">00:00 – 01:25</span>
+              <button id="mr-exit-btn" class="inline-action-btn" type="button" data-i18n="exitMrBtn">返回主大厅</button>
+            </div>
+          </div>
+
+          <!-- Wrist-Glance Timer HUD Overlay -->
+          <div id="wrist-hud" class="wrist-hud hidden" role="dialog" aria-label="Wrist-Glance Timer HUD">
+            <div class="wrist-hud-top">
+              <span data-i18n="wristTitle">⌚ 腕表计时 HUD</span>
+              <button id="wrist-close-btn" class="icon-x" type="button" aria-label="Close">×</button>
+            </div>
+            <div id="wrist-readout" class="wrist-readout">02:00</div>
+            <div class="wrist-actions">
+              <button class="adj-btn" type="button" data-adjust="-30">-30s</button>
+              <button id="wrist-toggle-btn" class="adj-btn accent" type="button">▶</button>
+              <button class="adj-btn" type="button" data-adjust="30">+30s</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Touch-Free Gesture Simulation Bar -->
+        <div class="gesture-bar">
+          <button id="gest-left-thumb" class="gesture-btn" type="button">
+            <span>👍</span>
+            <span data-i18n="gestLeft">左手大拇指 · 上一步</span>
+          </button>
+          <button id="gest-right-thumb" class="gesture-btn" type="button">
+            <span>👍</span>
+            <span data-i18n="gestRight">右手大拇指 · 下一步</span>
+          </button>
+          <button id="gest-wrist" class="gesture-btn" type="button">
+            <span>⌚</span>
+            <span data-i18n="gestWrist">抬腕看表 · 计时 HUD</span>
+          </button>
+          <button id="gest-mr" class="gesture-btn" type="button">
+            <span>🥽</span>
+            <span data-i18n="gestMr">一键切换 MR 实景</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Visual Gallery -->
+    <section id="gallery" class="section container">
+      <div class="section-header reveal">
+        <span class="section-kicker" data-i18n="galleryKicker">HEADSET CAPTURE GALLERY</span>
+        <h2 class="section-title" data-i18n="galleryTitle">实机掠影 · 真机画面画廊</h2>
+        <p class="section-lead" data-i18n="galleryLead">以下画面均采集自 PICO 头显真机运行态（2560×1440 原始素材），点击任意画幅进入沉浸灯箱预览。</p>
+      </div>
+
+      <div class="gallery-grid">
+        <button class="gallery-item glass-panel wide reveal" type="button"
+          data-lightbox-src="./assets/previews/wings.jpg"
+          data-lightbox-caption="14° 双侧对称副翼 — 左侧「备料清单」与右侧「空间计时器」协同菜谱库">
+          <img src="./assets/previews/wings.jpg" alt="Bilateral 14-degree wings" loading="lazy" />
+          <div class="gallery-caption">
+            <h4 data-i18n="gal1Title">14° 双侧展开翼 · 备料与计时舱</h4>
+            <p data-i18n="gal1Desc">Shared Space 左右对称 Subwindow，视线轻扫即可掌握全部备菜进度与倒计时</p>
+          </div>
+        </button>
+
+        <button class="gallery-item glass-panel tall reveal" type="button"
+          data-lightbox-src="./assets/previews/mr_stage.jpg"
+          data-lightbox-caption="Full-Space VST MR 实景厨房舞台 — 高对比度悬浮步骤卡与实操视频窗口">
+          <img src="./assets/previews/mr_stage.jpg" alt="Full-space MR stage" loading="lazy" />
+          <div class="gallery-caption">
+            <h4 data-i18n="gal2Title">MR 实景厨房舞台 · Full-Space VST</h4>
+            <p data-i18n="gal2Desc">一键隐藏主窗口，保留不遮挡灶台视线的步骤卡与挂墙视频窗</p>
+          </div>
+        </button>
+
+        <button class="gallery-item glass-panel third reveal" type="button"
+          data-lightbox-src="./assets/previews/detail_sheet.jpg"
+          data-lightbox-caption="菜谱详情抽屉 — 《红烧肉》主配调料分层勾选与步骤直达">
+          <img src="./assets/previews/detail_sheet.jpg" alt="Recipe detail sheet" loading="lazy" />
+          <div class="gallery-caption">
+            <h4 data-i18n="gal3Title">菜谱详情与食材勾选抽屉</h4>
+            <p data-i18n="gal3Desc">按主料、配料、调料清晰分层，直接勾选备齐进度</p>
+          </div>
+        </button>
+
+        <button class="gallery-item glass-panel third reveal" type="button"
+          data-lightbox-src="./assets/previews/cooking_guide.jpg"
+          data-lightbox-caption="单菜分步跟做视图 — 实操教程视频与本步步骤定时联动">
+          <img src="./assets/previews/cooking_guide.jpg" alt="Step-by-step cooking guide" loading="lazy" />
+          <div class="gallery-caption">
+            <h4 data-i18n="gal4Title">单菜分步视频跟做</h4>
+            <p data-i18n="gal4Desc">内联视频分段播放、防溅油安全提示与快捷自由定时</p>
+          </div>
+        </button>
+
+        <button class="gallery-item glass-panel third reveal" type="button"
+          data-lightbox-src="./assets/previews/settings.jpg"
+          data-lightbox-caption="偏好设置 — 灶具锅具档案、AI 大厨模型配置与新手引导入口">
+          <img src="./assets/previews/settings.jpg" alt="Settings screen" loading="lazy" />
+          <div class="gallery-caption">
+            <h4 data-i18n="gal5Title">灶具档案与 AI 模型设置</h4>
+            <p data-i18n="gal5Desc">支持燃气/电磁炉校准、多大模型兼容接口与随时重看新手引导</p>
+          </div>
+        </button>
+      </div>
+    </section>
+
+    <!-- Touch-Free Spatial Interaction -->
+    <section id="gestures" class="section container">
+      <div class="section-header reveal">
+        <span class="section-kicker" data-i18n="gestKicker">TOUCH-FREE HAND INTERACTION</span>
+        <h2 class="section-title" data-i18n="gestTitle">湿手油手 · 零语音纯裸手交互</h2>
+        <p class="section-lead" data-i18n="gestLead">针对真实厨房油烟嘈杂与双手不便触碰屏幕的环境，摒弃脆弱语音唤醒，用最可靠的裸手姿态完成全部高频操作。</p>
+      </div>
+
+      <div class="feature-grid">
+        <article class="feature-card glass-panel reveal">
+          <div class="feature-icon">👈</div>
+          <h3 data-i18n="f1Title">左手大拇指 · 返回上一步</h3>
+          <p data-i18n="f1Desc">炒菜时想复核上一条调料克数？左手稳健竖起大拇指保持防抖阈值即可无缝回退步骤，零误触。</p>
+          <span class="feature-tag">KitchenHandGestureEngine.kt</span>
+        </article>
+
+        <article class="feature-card glass-panel reveal">
+          <div class="feature-icon">👉</div>
+          <h3 data-i18n="f2Title">右手大拇指 · 前进下一步</h3>
+          <p data-i18n="f2Desc">右手竖起大拇指即刻切换下一工序并同步更新视频分段与参考时长；响铃时任意手竖拇指即可静音。</p>
+          <span class="feature-tag">KitchenHandGestureEngine.kt</span>
+        </article>
+
+        <article class="feature-card glass-panel reveal">
+          <div class="feature-icon">⌚</div>
+          <h3 data-i18n="f3Title">抬腕看表 · 腕上计时 HUD</h3>
+          <p data-i18n="f3Desc">抬起前臂自然看向手腕，即可在腕侧浮现极简计时控制面板，支持直接增减时长、暂停与复位。</p>
+          <span class="feature-tag">KitchenMRStage.kt</span>
+        </article>
+
+        <article class="feature-card glass-panel reveal">
+          <div class="feature-icon">📌</div>
+          <h3 data-i18n="f4Title">挂墙开关 · 智能平面吸附</h3>
+          <p data-i18n="f4Desc">Dock 栏独立「挂墙」开关：开启自动吸附前方墙面，关闭立刻恢复自由拖拽悬停摆放。</p>
+          <span class="feature-tag">PlaneSnapEngine.kt</span>
+        </article>
+
+        <article class="feature-card glass-panel reveal">
+          <div class="feature-icon">⏰</div>
+          <h3 data-i18n="f5Title">2D 空间闹钟 · 4 路独立槽位</h3>
+          <p data-i18n="f5Desc">平时仅以紧凑双耳走针闹钟图标不挡视野，点击原地展开完整调时卡并触发空间方位响铃。</p>
+          <span class="feature-tag">MultiTimerEngine.kt</span>
+        </article>
+
+        <article class="feature-card glass-panel reveal">
+          <div class="feature-icon">🧭</div>
+          <h3 data-i18n="f6Title">可跳过互动新手引导</h3>
+          <p data-i18n="f6Desc">首次启动提供分步图文引导帮助快速熟悉双侧翼、MR 挂墙与裸手手势，也可在设置中随时重开。</p>
+          <span class="feature-tag">AppOnboardingSheet.kt</span>
+        </article>
+      </div>
+    </section>
+
+    <!-- Audio & Stove Calibration -->
+    <section id="audio" class="section container">
+      <div class="section-header reveal">
+        <span class="section-kicker" data-i18n="audioKicker">SPATIAL AUDIO & HEAT CALIBRATION</span>
+        <h2 class="section-title" data-i18n="audioTitle">空间提示音 × 灶具火候校准</h2>
+        <p class="section-lead" data-i18n="audioLead">试听由浏览器 Web Audio API 实时合成的厨房空间提醒音景，并在线调整灶具与锅具档案重新测算烹饪耗时。</p>
+      </div>
+
+      <div class="dual-grid">
+        <!-- Left: Spatial Audio Visualizer -->
+        <div class="audio-card glass-panel reveal">
+          <h3 style="margin:0 0 6px;" data-i18n="audioCardTitle">AlertSoundPlayer · 空间方位提醒音</h3>
+          <p class="card-sub">
+            <span data-i18n="activeSoundLabel">当前试听：</span>
+            <strong id="active-sound-label" class="accent-text">待点击试听</strong>
+          </p>
+
+          <div id="eq-bars" class="eq-bars" aria-label="12-Band Visualizer">
+            <div class="eq-bar"></div><div class="eq-bar"></div><div class="eq-bar"></div><div class="eq-bar"></div>
+            <div class="eq-bar"></div><div class="eq-bar"></div><div class="eq-bar"></div><div class="eq-bar"></div>
+            <div class="eq-bar"></div><div class="eq-bar"></div><div class="eq-bar"></div><div class="eq-bar"></div>
+          </div>
+
+          <div class="sound-pills">
+            <button class="sound-pill" type="button" data-sound="chime">
+              <strong data-i18n="snd1Title">定时到点陶瓷铃</strong>
+              <span data-i18n="snd1Desc">柔和三音泛音 · 穿透油烟机底噪</span>
+            </button>
+            <button class="sound-pill" type="button" data-sound="overtime">
+              <strong data-i18n="snd2Title">超时提醒脉冲音</strong>
+              <span data-i18n="snd2Desc">双拍节奏警示 · 避免糊锅干烧</span>
+            </button>
+            <button class="sound-pill" type="button" data-sound="gesture">
+              <strong data-i18n="snd3Title">裸手拇指切步反馈</strong>
+              <span data-i18n="snd3Desc">轻巧空间木鱼声 · 盲操作即时确认</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Right: Interactive Stove & Cookware Calibration -->
+        <div class="stove-card glass-panel reveal">
+          <h3 style="margin:0 0 6px;" data-i18n="stoveCardTitle">灶具 × 锅具档案动态测算</h3>
+          <p class="card-sub" data-i18n="stoveCardDesc">依据热功率与导热效率自动修正当前菜谱与模拟器内各步骤参考时长：</p>
+
+          <div class="profile-group">
+            <span class="profile-label" data-i18n="stoveTypeLabel">灶具类型</span>
+            <div id="stove-options" class="chip-row">
+              <button class="chip-btn active" type="button" data-stove="gas" data-factor="1.0">燃气明火 (1.00×)</button>
+              <button class="chip-btn" type="button" data-stove="induction" data-factor="1.12">电磁炉 (1.12×)</button>
+              <button class="chip-btn" type="button" data-stove="electric" data-factor="1.35">小功率电锅 (1.35×)</button>
+            </div>
+          </div>
+
+          <div class="profile-group">
+            <span class="profile-label" data-i18n="cookwareLabel">常用锅具</span>
+            <div id="cookware-options" class="chip-row">
+              <button class="chip-btn active" type="button" data-pot="iron" data-factor="1.0">熟铁炒锅 (1.00×)</button>
+              <button class="chip-btn" type="button" data-pot="nonstick" data-factor="1.08">不粘平底锅 (1.08×)</button>
+              <button class="chip-btn" type="button" data-pot="clay" data-factor="1.18">砂锅 / 铸铁锅 (1.18×)</button>
+            </div>
+          </div>
+
+          <div class="calc-result-box">
+            <div>
+              <span class="calc-caption" data-i18n="calcDishLabel">当前菜谱预估总时长</span>
+              <div id="calc-dish-name" class="calc-dish">番茄炒蛋</div>
+            </div>
+            <div class="calc-right">
+              <span id="calc-total-time" class="calc-value">06:00</span>
+              <span id="calc-multiplier" class="calc-mult">综合系数 1.00×</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Engineering Architecture -->
+    <section id="tech" class="section container">
+      <div class="section-header reveal">
+        <span class="section-kicker" data-i18n="techKicker">ENGINEERING ARCHITECTURE</span>
+        <h2 class="section-title" data-i18n="techTitle">PICO Spatial 原生工程架构</h2>
+        <p class="section-lead" data-i18n="techLead">纯 Kotlin + Jetpack Compose 空间声明式架构，已通过 PICO Vibe Lab 云端打包校验并进入审核流程。</p>
+      </div>
+
+      <div class="specs-grid">
+        <div class="spec-box glass-panel reveal">
+          <div class="spec-val">6.3.4</div>
+          <div class="spec-label" data-i18n="spec1">PICO Spatial SDK BOM · 原生 3D 磨砂玻璃与双侧 Subwindow</div>
+        </div>
+        <div class="spec-box glass-panel reveal">
+          <div class="spec-val">API 35</div>
+          <div class="spec-label" data-i18n="spec2">compileSdk / targetSdk 35 · arm64-v8a 纯 64 位架构</div>
+        </div>
+        <div class="spec-box glass-panel reveal">
+          <div class="spec-val">26 关节</div>
+          <div class="spec-label" data-i18n="spec3">纯裸手姿态与防抖识别 · 零麦克风权限依赖</div>
+        </div>
+        <div class="spec-box glass-panel reveal">
+          <div class="spec-val">30 / 30</div>
+          <div class="spec-label" data-i18n="spec4">核心调度、计时、手势与解析单元测试全部通过</div>
+        </div>
+      </div>
+
+      <div class="pipeline-box glass-panel reveal">
+        <div>
+          <h3 style="margin:0 0 6px;" data-i18n="pipeTitle">Cookspace v1.0 开源与发布通道</h3>
+          <p style="margin:0;color:var(--text-secondary);font-size:0.9rem;" data-i18n="pipeDesc">
+            遵循 Gradle 8.13 + AGP 8.13.2 + JDK 17 规范，零私库、无硬编码密钥，支持一键洁净云端构建。
+          </p>
+        </div>
+        <div class="pipeline-links">
+          <a class="btn-primary" href="https://github.com/hanxiaoyu-cmd/Cookspace/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer" data-i18n="btnRelease">下载 Release v1.0.0</a>
+          <a class="btn-ghost" href="https://github.com/hanxiaoyu-cmd/Cookspace/tree/vibelab-v1.0" target="_blank" rel="noopener noreferrer" data-i18n="btnBranch">查看 Vibe Lab 源码分支</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer container">
+    <p>© 2026 Cookspace · PICO Space Program 参赛作品 · Built for PICO OS 6 Spatial Computing</p>
+  </footer>
+
+  <!-- Floating Collapsible Spatial Dock -->
+  <div id="spatial-dock" class="spatial-dock glass-panel">
+    <div class="dock-header">
+      <div>
+        <strong id="dock-dish">番茄炒蛋</strong>
+        <span id="dock-step" class="dock-meta">1/4</span>
+      </div>
+      <div class="dock-header-right">
+        <span id="dock-timer" class="dock-timer">02:00</span>
+        <button id="dock-collapse-btn" class="icon-x" type="button" title="Collapse">–</button>
+      </div>
+    </div>
+    <div class="dock-actions">
+      <button id="dock-prev-btn" class="dock-btn" type="button">👍 ←</button>
+      <button id="dock-next-btn" class="dock-btn" type="button">👍 →</button>
+      <button id="dock-wrist-btn" class="dock-btn" type="button">⌚</button>
+      <button id="dock-mr-btn" class="dock-btn accent" type="button">MR</button>
+    </div>
+  </div>
+  <button id="dock-collapsed-pill" class="dock-collapsed-pill glass-panel hidden" type="button">
+    <img src="./assets/previews/icon.jpg" alt="" class="dock-pill-icon" />
+    <span id="dock-pill-text">Cookspace · 02:00</span>
+  </button>
+
+  <!-- Fullscreen Image Lightbox -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Image Preview">
+    <button id="lightbox-close" class="lightbox-close" type="button" aria-label="Close">×</button>
+    <img id="lightbox-img" src="" alt="" />
+    <p id="lightbox-caption" class="lightbox-caption"></p>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

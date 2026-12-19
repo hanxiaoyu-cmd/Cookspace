@@ -49,3 +49,7 @@ google-services.json
 .pico-env.json
 PICO-SPATIAL-AGENTIC-TOOLS.AGENTS.md
 performance-check/
+
+# Local Vibe Lab upload workspace & state
+/assets/
+.vibelab/
